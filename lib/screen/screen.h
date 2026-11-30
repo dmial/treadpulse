@@ -5,9 +5,14 @@
 // message screen for boot and uploads. A tap on the ring switches today's count
 // between minutes and hours and minutes.
 //
-// A second page, reached by a sideways swipe, shows the last two weeks: each
-// day's walking split by pulse zone, and totals over them. The dashboard comes
-// back by itself when the belt starts moving.
+// The ring is split by pulse, as a day's bar on the statistics page: walking
+// without the strap, then zone by zone, each part's minutes outside it. Past
+// the goal the ring holds the whole day, and each lap over the goal is a thin
+// white arc inside it, the next one further in.
+//
+// A second page, reached by a sideways swipe, shows the two weeks before today:
+// each day's walking split by pulse zone, and totals over them. Today is on the
+// ring. The dashboard comes back by itself when the belt starts moving.
 //
 // Gray means "no live signal", per source: the treadmill's values and the
 // pulse go gray independently.
@@ -83,7 +88,8 @@ struct Model {
     std::vector<walk::Column> columns;
     uint32_t chartSpanS = kChartMinSpanS;
 
-    // The statistics page; without a clock there are no days to show
+    // The statistics page; without a clock there are no days to show. Its last
+    // day is today: not on the page, but it splits the ring by pulse.
     bool hasStats = false;
     stats::Window stats;
 };
@@ -124,11 +130,35 @@ class Dashboard {
     Page page() const { return page_; }
 
    private:
-    struct TodayView {  // what the ring's centre shows, kept for a redraw on a tap
+    // The ring's parts: walking without the strap, zone 1 (with the rest under
+    // it, as on the statistics page), zones 2..5.
+    static constexpr int kRingParts = pulse::kZoneCount + 1;
+    // Laps past the goal drawn as arcs inside the ring: the 2nd, 3rd and 4th.
+    static constexpr int kLapArcs = 3;
+
+    struct TodayView {  // what the ring shows, kept for a redraw on a tap
         uint32_t totalS = 0;
         uint32_t goalS = 1;
         uint32_t steps = 0;
         bool up = false;
+        // Today's walking by part; all 0 without a clock: the ring is plain white.
+        std::array<uint32_t, kRingParts> partS{};
+    };
+    // A stretch of the ring in one part's color, in degrees clockwise from the top.
+    struct RingPiece {
+        int part = -1;  // -1: plain white, today not split
+        int32_t from = 0, to = 0;
+
+        bool operator==(const RingPiece& o) const { return part == o.part && from == o.from && to == o.to; }
+    };
+    // The ring's centre in one set of sizes; one that fits inside the laps is used.
+    struct CentreLayout {
+        const lv_font_t* digits;  // the count, and the hours' and minutes' digits
+        const lv_font_t* units;   // "h" and "m"
+        const lv_font_t* caption;
+        const lv_font_t* steps;
+        int32_t valueBaseline, captionBaseline, stepsBaseline;  // from the ring's centre
+        bool shortCaption;                                      // "+31 min" for "+31 min over"
     };
     struct Run {  // a stretch of the pulse line in one color
         uint32_t color = 0;
@@ -149,8 +179,14 @@ class Dashboard {
 
     void updateStatus(const Model& m);
     void updateRing(const Model& m);
+    static std::vector<RingPiece> ringPieces(const TodayView& t);
+    static std::array<int32_t, kLapArcs> lapDegrees(const TodayView& t);
+    int lapArcCount() const;
+    void updatePartMinutes();
     void drawToday();
-    void placeTodayHours(uint32_t minutes, uint32_t digitColor, uint32_t unitColor);
+    std::string todayCaption(bool brief) const;
+    bool centreFits(const CentreLayout& c, int32_t radius) const;
+    void placeTodayHours(uint32_t minutes, const CentreLayout& c, uint32_t digitColor, uint32_t unitColor);
     void updateNumbers(const Model& m);
     int zoneNow(const Model& m) const;
     void updateZoneTimes(const Model& m);
@@ -169,8 +205,11 @@ class Dashboard {
     static void onDrawStats(lv_event_t* e);
     void drawStats(lv_layer_t* layer) const;
     int32_t slotX(int i) const;
+    int shownDays() const;
+    static void onDrawRing(lv_event_t* e);
     static void onDrawChart(lv_event_t* e);
     static void onDrawDay(lv_event_t* e);
+    void drawRing(lv_layer_t* layer) const;
     void drawChart(lv_layer_t* layer) const;
     void drawDay(lv_layer_t* layer) const;
 
@@ -185,14 +224,21 @@ class Dashboard {
     lv_obj_t* status_ = nullptr;
     lv_obj_t* clock_ = nullptr;
 
-    lv_obj_t* lap1_ = nullptr;
-    lv_obj_t* lap2_ = nullptr;
+    lv_obj_t* ring_ = nullptr;                // drawn in drawRing()
+    lv_obj_t* partLabels_[kRingParts] = {};  // each part's minutes, outside the ring
+    // What drawRing() draws and the minutes beside it, kept from the last
+    // update(): the ring is redrawn, and its minutes placed, only when they change.
+    std::vector<RingPiece> pieces_;
+    std::array<int32_t, kLapArcs> lapDegrees_{};
+    bool ringUp_ = false;
+    std::array<uint32_t, kRingParts> partMinutes_{};
     lv_obj_t* todayValue_ = nullptr;
     lv_obj_t* todayCaption_ = nullptr;
     lv_obj_t* todaySteps_ = nullptr;
     // "1h 23m": hours, "h", minutes, "m"; digits big, letters small
     lv_obj_t* todayParts_[4] = {};
     std::string todayPartsText_;  // what they were last laid out for
+    const CentreLayout* centre_ = nullptr;  // the sizes the centre was last laid out in
     lv_obj_t* walkCaption_ = nullptr;
     lv_obj_t* walkValue_ = nullptr;
 

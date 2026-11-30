@@ -1,6 +1,7 @@
 // The last two weeks of walking for the statistics page: each day's walking
 // time split by pulse zone, and the totals over those days. The totals count
-// the finished days only; today stands apart, with its bar alone.
+// the finished days only; today comes last, apart: the page leaves it to the
+// dashboard's ring, which it splits by pulse.
 // Pure C++, no Arduino dependencies, so it can be unit-tested on the host.
 #pragma once
 
@@ -16,7 +17,7 @@
 namespace stats {
 
 constexpr int kDays = 14;              // the finished days the totals count
-constexpr int kShownDays = kDays + 1;  // and today after them
+constexpr int kShownDays = kDays + 1;  // and today after them, for the ring
 
 struct Day {
     int key = 0;  // local calendar day, yyyymmdd

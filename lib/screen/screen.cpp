@@ -4,12 +4,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <utility>
 
 extern "C" {
 LV_FONT_DECLARE(geo_16)
 LV_FONT_DECLARE(geo_18)
 LV_FONT_DECLARE(geo_26)
+LV_FONT_DECLARE(geo_36)
 LV_FONT_DECLARE(geo_44)
 LV_FONT_DECLARE(geo_60)
 LV_FONT_DECLARE(geo_80)
@@ -25,10 +27,9 @@ constexpr uint32_t kBg = 0x0b0d10;
 constexpr uint32_t kRingTrack = 0x1d232b;
 constexpr uint32_t kMuted = 0x6b7280;     // captions
 constexpr uint32_t kOff = 0x5b616b;       // a value without a live signal
-constexpr uint32_t kOffDim = 0x41464d;    // the first lap, gray, once the goal is met
+constexpr uint32_t kOffDim = 0x41464d;    // a quieter gray: the weekdays on the statistics page
 constexpr uint32_t kOffBand = 0x6b7280;   // zone bands without a pulse
 constexpr uint32_t kWhite = 0xf5f5f5;
-constexpr uint32_t kFirstLap = 0x8a9099;  // the first lap once the goal is met
 constexpr uint32_t kSpeed = 0x4ade80;
 constexpr uint32_t kIncline = 0xa78bfa;
 constexpr uint32_t kPending = 0xfdba74;
@@ -69,8 +70,21 @@ constexpr int32_t kLeftW = 272;  // the timer drops to the numbers' size past th
 constexpr int32_t kRingOuter = 92, kRingWidth = 12;
 constexpr int32_t kRingX = kLeftX + kRingOuter;     // centre
 constexpr int32_t kRingY = 251;                     // centre: the pulse chart's middle
-// Inside the ring: today's minutes, the goal under them, today's steps last.
-constexpr int32_t kTodayBaseline = 245, kTodayCaptionBaseline = 267, kTodayStepsBaseline = 291;
+// Each lap past the goal: a thin white arc inside the ring, the next one further in.
+constexpr int32_t kLapWidth = 3, kLapGap = 4, kLapPitch = 5;
+// A part of the ring this long or more gets at least this many degrees, so it
+// shows next to its minutes.
+constexpr uint32_t kVisiblePartS = 60;
+constexpr int32_t kMinPartDegrees = 2;
+// Each part's minutes outside the ring by the part's middle, this far from the
+// ring; where two would collide the longer part keeps its number.
+constexpr int32_t kPartMinutesGap = 4, kPartMinutesApart = 4;
+// The centre's text keeps this far inside the innermost lap.
+constexpr int32_t kCentreClear = 2;
+constexpr float kPi = 3.14159265f;
+
+// Outer radius of the arc of lap `i` past the goal (0: the second lap).
+constexpr int32_t lapRadius(int i) { return kRingOuter - kRingWidth - kLapGap - i * kLapPitch; }
 
 // A zone's color dimmed, on both pages: "not the zone the pulse is in now" on
 // the dashboard, "no minutes" on the statistics page. Gray stays "no signal".
@@ -118,8 +132,8 @@ constexpr int32_t kWalkMinutesGap = 6;  // least room between two walks' minutes
 
 // Statistics page: the totals over the full days on top (the average day in
 // minutes and steps, the days on goal and in a row, minutes in zones 2 to 5),
-// then a bar per day, weeks set apart, today further apart: it joins the totals
-// tomorrow. The totals share the zones' caption and rows.
+// then a bar per day, weeks set apart. Today is on the dashboard's ring; it
+// joins the page tomorrow. The totals share the zones' caption and rows.
 constexpr int32_t kAverageX = 24, kGoalX = 210;
 constexpr int32_t kTotalsRow2Baseline = 136;
 constexpr int32_t kUnitGap = 5;  // a number to its unit
@@ -127,12 +141,10 @@ constexpr int32_t kZonesX = 470, kZoneColW = 80, kZoneLineW = 62, kZoneLineH = 4
 constexpr int32_t kZonesCaptionBaseline = 62, kZoneMinutesBaseline = 100, kZoneLineY = 108;
 constexpr int32_t kZoneNameBaseline = 130;
 constexpr int32_t kBarsTop = 168, kBarsBase = 404;  // the longest day reaches kBarsTop
-// Fifteen bars and up to three gaps leave room for the goal ("1h 30m") on the
-// right; today at least as far apart as a week.
-constexpr int32_t kSlotX = 24, kSlotW = 44, kWeekGap = 18, kTodayGap = 24, kBarW = 32;
+// Fourteen bars and up to two gaps leave room for the goal ("2h") on the right.
+constexpr int32_t kSlotX = 30, kSlotW = 49, kWeekGap = 20, kBarW = 32;
 constexpr int32_t kBarMinutesGap = 8;  // a bar's top to its minutes' baseline
 constexpr int32_t kDayNumberBaseline = kBarsBase + 26, kWeekdayBaseline = kBarsBase + 48;
-constexpr int32_t kTodayLineY = kBarsBase + 55;
 constexpr int32_t kDividerTop = 150, kDividerBottom = kBarsBase + 52;
 // Room over the longest day; the goal line keeps its place until a day goes higher.
 constexpr uint32_t kBarsMinScaleS = 160 * 60, kBarsHeadroomS = 20 * 60;
@@ -229,17 +241,6 @@ void setBg(lv_obj_t* o, uint32_t c, lv_opa_t opa) {
         lv_obj_set_style_bg_color(o, rgb(c), 0);
     }
     if (lv_obj_get_style_bg_opa(o, LV_PART_MAIN) != opa) lv_obj_set_style_bg_opa(o, opa, 0);
-}
-
-void setLap(lv_obj_t* arc, int32_t value, uint32_t color) {
-    lv_arc_set_value(arc, value);
-    const lv_opa_t opa = value > 0 ? LV_OPA_COVER : LV_OPA_TRANSP;
-    if (lv_obj_get_style_arc_opa(arc, LV_PART_INDICATOR) != opa) {
-        lv_obj_set_style_arc_opa(arc, opa, LV_PART_INDICATOR);
-    }
-    if (!lv_color_eq(lv_obj_get_style_arc_color(arc, LV_PART_INDICATOR), rgb(color))) {
-        lv_obj_set_style_arc_color(arc, rgb(color), LV_PART_INDICATOR);
-    }
 }
 
 void setVisible(lv_obj_t* o, bool visible) {
@@ -400,6 +401,58 @@ void drawStripes(lv_layer_t* layer, int32_t x1, int32_t y1, int32_t x2, int32_t 
     layer->_clip_area = clip;
 }
 
+// The same stripes over the ring's whole square, for its part without the
+// strap: LVGL fills an arc from an image centred on the arc. ~66 KB, so from
+// the heap (PSRAM on the board); without it the part is plain zone 1.
+lv_image_dsc_t stripeRing;
+bool hasStripeRing = false;
+
+void makeStripeRing() {
+    constexpr int32_t size = 2 * kRingOuter;
+    auto* px = static_cast<uint16_t*>(lv_malloc(size_t(size) * size * sizeof(uint16_t)));
+    if (!px) return;
+    const uint16_t on = lv_color_to_u16(rgb(kZoneColor[1])), off = lv_color_to_u16(rgb(kStripeBg));
+    for (int32_t y = 0; y < size; ++y) {
+        for (int32_t x = 0; x < size; ++x) px[y * size + x] = (x + y) % kTile < 2 ? on : off;
+    }
+    stripeRing.header.magic = LV_IMAGE_HEADER_MAGIC;
+    stripeRing.header.cf = LV_COLOR_FORMAT_RGB565;
+    stripeRing.header.w = size;
+    stripeRing.header.h = size;
+    stripeRing.header.stride = size * sizeof(uint16_t);
+    stripeRing.data_size = size * size * sizeof(uint16_t);
+    stripeRing.data = reinterpret_cast<const uint8_t*>(px);
+    hasStripeRing = true;
+}
+
+// How far a digit's ink ("8") reaches above the baseline in `font`.
+int32_t digitHeight(const lv_font_t* font) {
+    lv_font_glyph_dsc_t g;
+    return lv_font_get_glyph_dsc(font, &g, '8', 0) ? g.box_h + g.ofs_y : font->line_height - font->base_line;
+}
+
+// An arc of the ring, `from` and `to` in degrees clockwise from the top, in
+// pieces of at most half a turn (a whole turn would read as none).
+void drawRingArc(lv_layer_t* layer, int32_t from, int32_t to, int32_t radius, int32_t width, uint32_t color,
+                 const void* image = nullptr, bool rounded = false) {
+    // A whole plain turn in one go: LVGL draws it as a circle, with no seam.
+    const int32_t step = to - from >= 360 && !image ? 360 : 180;
+    for (int32_t a = from; a < to; a += step) {
+        lv_draw_arc_dsc_t d;
+        lv_draw_arc_dsc_init(&d);
+        d.center = {kRingX, kRingY};
+        d.radius = static_cast<uint16_t>(radius);
+        d.width = width;
+        d.color = rgb(color);
+        d.img_src = image;
+        d.opa = LV_OPA_COVER;
+        d.rounded = rounded;
+        d.start_angle = 270 + a;  // LVGL counts from 3 o'clock
+        d.end_angle = 270 + std::min(to, a + step);
+        lv_draw_arc(layer, &d);
+    }
+}
+
 // "11,240" for 11240.
 std::string groupThousands(uint32_t n) {
     std::string s = std::to_string(n);
@@ -500,36 +553,26 @@ void Dashboard::buildRing() {
                            kLeftW);
     walkCaption_ = makeLabel(dash_, &geo_16, kMuted, Align::Left, kLeftX, kCaptionBaseline, kLeftW, "walk");
 
-    auto makeLapArc = [&](bool withTrack) {
-        lv_obj_t* a = lv_arc_create(dash_);
-        lv_obj_set_size(a, 2 * kRingOuter, 2 * kRingOuter);
-        lv_obj_set_pos(a, kRingX - kRingOuter, kRingY - kRingOuter);
-        lv_obj_remove_flag(a, LV_OBJ_FLAG_CLICKABLE);
-        lv_arc_set_rotation(a, 270);  // start at the top
-        lv_arc_set_bg_angles(a, 0, 360);
-        lv_arc_set_range(a, 0, 1000);
-        lv_arc_set_value(a, 0);
-        lv_obj_set_style_arc_width(a, kRingWidth, LV_PART_MAIN);
-        lv_obj_set_style_arc_color(a, rgb(kRingTrack), LV_PART_MAIN);
-        lv_obj_set_style_arc_opa(a, withTrack ? LV_OPA_COVER : LV_OPA_TRANSP, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(a, kRingWidth, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_rounded(a, true, LV_PART_INDICATOR);
-        lv_obj_set_style_arc_opa(a, LV_OPA_TRANSP, LV_PART_INDICATOR);
-        return a;
-    };
-    lap1_ = makeLapArc(true);
-    lap2_ = makeLapArc(false);  // the second lap, over the first
+    makeStripeRing();
+    ring_ = makeBox(dash_);
+    lv_obj_set_pos(ring_, kRingX - kRingOuter, kRingY - kRingOuter);
+    lv_obj_set_size(ring_, 2 * kRingOuter, 2 * kRingOuter);
+    lv_obj_add_event_cb(ring_, onDrawRing, LV_EVENT_DRAW_MAIN, this);
+    for (lv_obj_t*& l : partLabels_) {
+        l = makeLabel(dash_, &geo_18, kWhite, Align::Left, 0, 0, 40);
+        setVisible(l, false);
+    }
 
-    todayValue_ = makeLabel(dash_, &geo_44, kWhite, Align::Center, kRingX, kTodayBaseline, 140);
-    todayCaption_ = makeLabel(dash_, &geo_16, kMuted, Align::Center, kRingX, kTodayCaptionBaseline, 140);
-    todaySteps_ = makeLabel(dash_, &geo_18, kLineLabel, Align::Center, kRingX, kTodayStepsBaseline, 140);
+    // Fonts and places come with the centre's layout, in drawToday().
+    todayValue_ = makeLabel(dash_, &geo_44, kWhite, Align::Center, kRingX, kRingY, 140);
+    todayCaption_ = makeLabel(dash_, &geo_16, kMuted, Align::Center, kRingX, kRingY, 140);
+    todaySteps_ = makeLabel(dash_, &geo_18, kLineLabel, Align::Center, kRingX, kRingY, 140);
 
     // Today in hours and minutes: digits as big as the minutes', the letters
     // small and gray, so they read as units. Laid out in drawToday().
     for (int i = 0; i < 4; ++i) {
         const bool unit = i % 2 == 1;
-        todayParts_[i] = makeLabel(dash_, unit ? &geo_26 : &geo_44, kWhite, Align::Left, kRingX,
-                                   kTodayBaseline, 10);
+        todayParts_[i] = makeLabel(dash_, unit ? &geo_26 : &geo_44, kWhite, Align::Left, kRingX, kRingY, 10);
         setVisible(todayParts_[i], false);
     }
 
@@ -676,7 +719,7 @@ void Dashboard::buildStats() {
     lv_obj_set_size(bars_, kWidth, kHeight - kDividerTop);
     lv_obj_add_event_cb(bars_, onDrawStats, LV_EVENT_DRAW_MAIN, this);
     goalLabel_ = makeLabel(b, &geo_16, kLineLabel, Align::Left, 0, kBarsTop, 50);
-    for (int i = 0; i < stats::kShownDays; ++i) {
+    for (int i = 0; i < stats::kDays; ++i) {
         lv_obj_t* minutes = makeLabel(b, &geo_16, kWhite, Align::Center, 0, kBarsBase, kSlotW);
         lv_obj_set_style_bg_color(minutes, rgb(kBg), 0);
         lv_obj_set_style_bg_opa(minutes, LV_OPA_COVER, 0);
@@ -776,22 +819,169 @@ void Dashboard::updateRing(const Model& m) {
     setText(walkValue_, walk);
     setTextColor(walkValue_, up ? kWhite : kOff);
 
-    const uint32_t goal = std::max<uint32_t>(m.goalSeconds, 1);
-    const uint32_t total = m.today.totalSeconds;
-    const bool met = total >= goal;
-    // Past the goal a second lap starts over the first; there is no third.
-    const int32_t lap1 = met ? 1000 : static_cast<int32_t>(uint64_t(total) * 1000 / goal);
-    const int32_t lap2 =
-        met ? static_cast<int32_t>(std::min<uint64_t>(1000, uint64_t(total - goal) * 1000 / goal)) : 0;
-    setLap(lap1_, lap1, !up ? (met ? kOffDim : kOff) : (met ? kFirstLap : kWhite));
-    setLap(lap2_, lap2, up ? kWhite : kOff);
-
-    today_.totalS = total;
-    today_.goalS = goal;
-    today_.steps = m.today.totalSteps;
-    today_.up = up;
+    TodayView v;
+    v.totalS = m.today.totalSeconds;
+    v.goalS = std::max<uint32_t>(m.goalSeconds, 1);
+    v.steps = m.today.totalSteps;
+    v.up = up;
+    if (m.hasStats && !m.stats.days.empty()) {
+        const std::vector<BarPart> parts = barParts(m.stats.days.back());
+        for (size_t i = 0; i < parts.size() && i < v.partS.size(); ++i) v.partS[i] = parts[i].seconds;
+    }
+    today_ = v;
     hasToday_ = true;
+
+    // The ring is redrawn only when what it draws changes, not each second.
+    std::vector<RingPiece> pieces = ringPieces(v);
+    const std::array<int32_t, kLapArcs> laps = lapDegrees(v);
+    std::array<uint32_t, kRingParts> minutes;
+    for (int i = 0; i < kRingParts; ++i) minutes[i] = v.partS[i] / 60;
+    const bool redraw = pieces != pieces_ || laps != lapDegrees_ || up != ringUp_;
+    if (redraw) {
+        pieces_ = std::move(pieces);
+        lapDegrees_ = laps;
+        ringUp_ = up;
+        lv_obj_invalidate(ring_);
+    }
+    if (redraw || minutes != partMinutes_) {
+        partMinutes_ = minutes;
+        updatePartMinutes();
+    }
     drawToday();
+}
+
+// The ring's parts in degrees clockwise from the top. Before the goal the ring
+// fills toward it; from the goal on it holds the whole day. Each part gets its
+// share of that, a part of a minute or more at least kMinPartDegrees.
+std::vector<Dashboard::RingPiece> Dashboard::ringPieces(const TodayView& t) {
+    std::vector<RingPiece> out;
+    const int32_t fill =
+        t.totalS >= t.goalS ? 360 : static_cast<int32_t>(uint64_t(t.totalS) * 360 / t.goalS);
+    if (fill <= 0) return out;
+    uint64_t sum = 0;
+    for (uint32_t s : t.partS) sum += s;
+    if (sum == 0) {  // not split: no clock, so no history for today yet
+        out.push_back({-1, 0, fill});
+        return out;
+    }
+
+    // Whole degrees by the largest remainders, so the parts add up to the fill.
+    std::array<int32_t, kRingParts> deg{};
+    std::array<uint64_t, kRingParts> rest{};
+    int32_t given = 0;
+    for (int i = 0; i < kRingParts; ++i) {
+        const uint64_t exact = uint64_t(t.partS[i]) * fill;
+        deg[i] = static_cast<int32_t>(exact / sum);
+        rest[i] = exact % sum;
+        given += deg[i];
+    }
+    while (given < fill) {
+        int best = 0;
+        for (int i = 1; i < kRingParts; ++i) {
+            if (rest[i] > rest[best]) best = i;
+        }
+        ++deg[best];
+        rest[best] = 0;
+        ++given;
+    }
+    // A short part still shows: its degrees come from the longest part.
+    for (int i = 0; i < kRingParts; ++i) {
+        if (t.partS[i] < kVisiblePartS || deg[i] >= kMinPartDegrees) continue;
+        const int longest = static_cast<int>(std::max_element(deg.begin(), deg.end()) - deg.begin());
+        const int32_t need = kMinPartDegrees - deg[i];
+        if (deg[longest] - need < kMinPartDegrees) continue;
+        deg[longest] -= need;
+        deg[i] += need;
+    }
+
+    int32_t at = 0;
+    for (int i = 0; i < kRingParts; ++i) {
+        if (deg[i] <= 0) continue;
+        out.push_back({i, at, at + deg[i]});
+        at += deg[i];
+    }
+    return out;
+}
+
+// Each lap past the goal in degrees: the second lap first, a whole lap 360. The
+// laps past the last arc leave them all whole; the caption says how far over.
+std::array<int32_t, Dashboard::kLapArcs> Dashboard::lapDegrees(const TodayView& t) {
+    std::array<int32_t, kLapArcs> out{};
+    if (t.totalS <= t.goalS) return out;
+    const uint64_t over = t.totalS - t.goalS;
+    for (int i = 0; i < kLapArcs; ++i) {
+        const uint64_t before = uint64_t(i) * t.goalS;
+        if (over <= before) break;
+        const uint64_t into = std::min<uint64_t>(over - before, t.goalS);
+        // At least a degree once the lap has begun, so it shows.
+        out[i] = std::max<int32_t>(1, static_cast<int32_t>(into * 360 / t.goalS));
+    }
+    return out;
+}
+
+int Dashboard::lapArcCount() const {
+    int n = 0;
+    for (int32_t d : lapDegrees_) n += d > 0;
+    return n;
+}
+
+// Each part's minutes outside the ring, at the middle of its part, in its
+// color; walking without the strap in gray, as no pulse. They stay in color
+// without the treadmill: they are the day's record, not a live value.
+void Dashboard::updatePartMinutes() {
+    struct Tag {
+        int part;
+        uint32_t seconds;
+        std::string text;
+        int32_t left, top, right, bottom;  // the digits' ink
+    };
+    std::vector<Tag> tags;
+    for (const RingPiece& p : pieces_) {
+        if (p.part < 0) continue;
+        const uint32_t seconds = today_.partS[p.part];
+        if (seconds < 60) continue;
+        Tag t;
+        t.part = p.part;
+        t.seconds = seconds;
+        t.text = std::to_string(seconds / 60);
+        const int32_t w = textWidth(t.text.c_str(), &geo_18);
+        // Out from the ring by the gap, whichever way the part's middle faces:
+        // the label's nearest edge or corner keeps the same distance.
+        const float a = (p.from + p.to) / 2.0f * kPi / 180.0f;
+        const float sx = std::sin(a), sy = -std::cos(a);
+        const float r = kRingOuter + kPartMinutesGap + std::fabs(sx) * w / 2.0f + std::fabs(sy) * kZoneDigitH / 2.0f;
+        const int32_t cx = static_cast<int32_t>(std::lround(kRingX + r * sx));
+        const int32_t cy = static_cast<int32_t>(std::lround(kRingY + r * sy));
+        t.left = std::max<int32_t>(2, cx - w / 2);
+        t.right = t.left + w;
+        t.top = cy - kZoneDigitH / 2;
+        t.bottom = t.top + kZoneDigitH;
+        tags.push_back(t);
+    }
+    std::stable_sort(tags.begin(), tags.end(), [](const Tag& x, const Tag& y) { return x.seconds > y.seconds; });
+    std::vector<const Tag*> shown;
+    for (const Tag& t : tags) {
+        bool clear = true;
+        for (const Tag* o : shown) {
+            if (t.left < o->right + kPartMinutesApart && o->left < t.right + kPartMinutesApart &&
+                t.top < o->bottom + kPartMinutesApart && o->top < t.bottom + kPartMinutesApart) {
+                clear = false;
+            }
+        }
+        if (clear) shown.push_back(&t);
+    }
+
+    for (int i = 0; i < kRingParts; ++i) {
+        const Tag* t = nullptr;
+        for (const Tag* s : shown) {
+            if (s->part == i) t = s;
+        }
+        setVisible(partLabels_[i], t != nullptr);
+        if (!t) continue;
+        setText(partLabels_[i], t->text);
+        setTextColor(partLabels_[i], i == 0 ? kLineLabel : kZoneColor[i]);
+        place(partLabels_[i], Align::Left, t->left, t->bottom, t->right - t->left + 4);
+    }
 }
 
 void Dashboard::setTodayInHours(bool on) {
@@ -807,68 +997,145 @@ void Dashboard::onRingTap(lv_event_t* e) {
     if (self->onTodayFormat_) self->onTodayFormat_(self->todayInHours_);
 }
 
+namespace {
+
+// "1h 05m" as its four parts: hours, "h", minutes, "m"; under an hour "45m",
+// the hours empty.
+std::array<std::string, 4> hoursParts(uint32_t minutes) {
+    const uint32_t h = minutes / 60, m = minutes % 60;
+    char mins[8];
+    snprintf(mins, sizeof(mins), h > 0 ? "%02lu" : "%lu", static_cast<unsigned long>(m));
+    return {h > 0 ? std::to_string(h) : "", "h", mins, "m"};
+}
+
+constexpr int32_t kHoursUnitGap = 2;  // a number to its letter
+constexpr int32_t kHoursPartGap = 8;  // "h" to the minutes
+
+// The parts' widths and their whole width, digits and letters in their fonts.
+int32_t hoursWidth(const std::array<std::string, 4>& text, const lv_font_t* digits, const lv_font_t* units,
+                   int32_t w[4]) {
+    for (int i = 0; i < 4; ++i) w[i] = textWidth(text[i].c_str(), i % 2 == 0 ? digits : units);
+    const bool withHours = !text[0].empty();
+    return (withHours ? w[0] + kHoursUnitGap + w[1] + kHoursPartGap : 0) + w[2] + kHoursUnitGap + w[3];
+}
+
+}  // namespace
+
 // The ring's centre. The day counts in whole minutes, as the walks on the day
-// strip do, or in hours and minutes: only the walk's timer has a colon.
+// strip do, or in hours and minutes: only the walk's timer has a colon. With
+// laps inside the ring the text gets smaller, as much as it has to.
 void Dashboard::drawToday() {
+    // Without laps the centre is as it always was; with them, the first of
+    // the rest that fits inside the innermost lap: the lines closer together,
+    // then smaller, then "+31 min" without "over".
+    static const CentreLayout kCentres[] = {
+        {&geo_44, &geo_26, &geo_16, &geo_18, -6, 16, 40, false},
+        {&geo_44, &geo_26, &geo_16, &geo_18, -8, 13, 36, false},
+        {&geo_36, &geo_26, &geo_16, &geo_16, -6, 13, 33, false},
+        {&geo_36, &geo_26, &geo_16, &geo_16, -7, 10, 27, true},
+        {&geo_26, &geo_18, &geo_16, &geo_16, -5, 10, 26, true},
+    };
     const TodayView& t = today_;
-    const bool met = t.totalS >= t.goalS;
     const uint32_t minutes = t.totalS / 60;
     const uint32_t digitColor = t.up ? kWhite : kOff;
+    setText(todaySteps_, steps(t.steps));
+    setTextColor(todaySteps_, t.up ? kLineLabel : kOff);
+    setText(todayValue_, std::to_string(minutes));
+
+    const int laps = lapArcCount();
+    const CentreLayout* c = &kCentres[0];
+    if (laps > 0) {
+        const int32_t radius = lapRadius(laps - 1) - kLapWidth - kCentreClear;
+        c = &kCentres[std::size(kCentres) - 1];
+        for (size_t i = 1; i < std::size(kCentres); ++i) {
+            if (centreFits(kCentres[i], radius)) {
+                c = &kCentres[i];
+                break;
+            }
+        }
+    }
+    setText(todayCaption_, todayCaption(c->shortCaption));
+    setTextColor(todayCaption_, t.totalS >= t.goalS && t.up ? kWhite : kMuted);
+    if (c != centre_) {
+        centre_ = c;
+        lv_obj_set_style_text_font(todayValue_, c->digits, 0);
+        lv_obj_set_style_text_font(todayCaption_, c->caption, 0);
+        lv_obj_set_style_text_font(todaySteps_, c->steps, 0);
+        for (int i = 0; i < 4; ++i) lv_obj_set_style_text_font(todayParts_[i], i % 2 == 0 ? c->digits : c->units, 0);
+        place(todayValue_, Align::Center, kRingX, kRingY + c->valueBaseline, 140);
+        place(todayCaption_, Align::Center, kRingX, kRingY + c->captionBaseline, 140);
+        place(todaySteps_, Align::Center, kRingX, kRingY + c->stepsBaseline, 140);
+        todayPartsText_.clear();  // laid out again in the new fonts
+    }
 
     if (todayInHours_) {
         setVisible(todayValue_, false);
-        placeTodayHours(minutes, digitColor, t.up ? kLineLabel : kOff);
+        placeTodayHours(minutes, *c, digitColor, t.up ? kLineLabel : kOff);
     } else {
         for (lv_obj_t* p : todayParts_) setVisible(p, false);
         setVisible(todayValue_, true);
-        setText(todayValue_, std::to_string(minutes));
         setTextColor(todayValue_, digitColor);
     }
+}
 
-    const uint32_t goalMin = t.goalS / 60;
-    const uint32_t overMin = met ? (t.totalS - t.goalS) / 60 : 0;
-    if (!met) {
-        setText(todayCaption_, "of " +
-                                   (todayInHours_ ? hoursMinutes(goalMin, true)
-                                                  : std::to_string(goalMin) + " min") +
-                                   " today");
-    } else if (overMin == 0) {
-        setText(todayCaption_, "goal reached");
-    } else {
-        setText(todayCaption_, "+" +
-                                   (todayInHours_ ? hoursMinutes(overMin)
-                                                  : std::to_string(overMin) + " min") +
-                                   " over");
+// Under the count: the goal before it is met, then how far over it. `brief`
+// drops "over" (the "+" says it) where room is short.
+std::string Dashboard::todayCaption(bool brief) const {
+    const TodayView& t = today_;
+    if (t.totalS < t.goalS) {
+        const uint32_t goalMin = t.goalS / 60;
+        return "of " + (todayInHours_ ? hoursMinutes(goalMin, true) : std::to_string(goalMin) + " min") +
+               " today";
     }
-    setTextColor(todayCaption_, met && t.up ? kWhite : kMuted);
-    setText(todaySteps_, steps(t.steps));
-    setTextColor(todaySteps_, t.up ? kLineLabel : kOff);
+    const uint32_t overMin = (t.totalS - t.goalS) / 60;
+    if (overMin == 0) return "goal reached";
+    return "+" + (todayInHours_ ? hoursMinutes(overMin) : std::to_string(overMin) + " min") +
+           (brief ? "" : " over");
+}
+
+// Whether the centre's three lines, in these sizes, keep within `radius` of
+// the ring's centre at every corner.
+bool Dashboard::centreFits(const CentreLayout& c, int32_t radius) const {
+    // A line's ink: the digits' height above the baseline, the font's descent
+    // under it where a letter or comma goes down.
+    auto fits = [&](const std::string& text, const lv_font_t* font, int32_t width, int32_t baseline) {
+        const bool descends = text.find_first_of("gjpqy,") != std::string::npos;
+        const int32_t top = baseline - digitHeight(font), bottom = baseline + (descends ? font->base_line : 0);
+        const float x = width / 2.0f;
+        const float y = static_cast<float>(std::max(std::abs(top), std::abs(bottom)));
+        return x * x + y * y <= float(radius) * float(radius);
+    };
+    const std::string value = lv_label_get_text(todayValue_);
+    int32_t valueWidth;
+    if (todayInHours_) {
+        int32_t w[4];
+        valueWidth = hoursWidth(hoursParts(today_.totalS / 60), c.digits, c.units, w);
+    } else {
+        valueWidth = textWidth(value.c_str(), c.digits);
+    }
+    const std::string caption = todayCaption(c.shortCaption);
+    const std::string stepsText = lv_label_get_text(todaySteps_);
+    return fits(value, c.digits, valueWidth, c.valueBaseline) &&
+           fits(caption, c.caption, textWidth(caption.c_str(), c.caption), c.captionBaseline) &&
+           fits(stepsText, c.steps, textWidth(stepsText.c_str(), c.steps), c.stepsBaseline);
 }
 
 // "1h 05m" (or "45m" under an hour) centred in the ring, digits and letters on
-// one baseline. Laid out again only when the text changes.
-void Dashboard::placeTodayHours(uint32_t minutes, uint32_t digitColor, uint32_t unitColor) {
-    constexpr int32_t kUnitGap = 2;   // a number to its letter
-    constexpr int32_t kPartGap = 8;   // "h" to the minutes
-    const uint32_t h = minutes / 60, m = minutes % 60;
-    const bool withHours = h > 0;
-    char mins[8];
-    snprintf(mins, sizeof(mins), withHours ? "%02lu" : "%lu", static_cast<unsigned long>(m));
-    const std::string text[4] = {withHours ? std::to_string(h) : "", "h", mins, "m"};
-
+// one baseline. Laid out again only when the text or the sizes change.
+void Dashboard::placeTodayHours(uint32_t minutes, const CentreLayout& c, uint32_t digitColor,
+                                uint32_t unitColor) {
+    const std::array<std::string, 4> text = hoursParts(minutes);
+    const bool withHours = !text[0].empty();
     const std::string key = text[0] + " " + text[2];
     if (key != todayPartsText_) {
         todayPartsText_ = key;
         int32_t w[4];
-        for (int i = 0; i < 4; ++i) {
-            w[i] = textWidth(text[i].c_str(), lv_obj_get_style_text_font(todayParts_[i], LV_PART_MAIN));
-        }
-        const int32_t total = (withHours ? w[0] + kUnitGap + w[1] + kPartGap : 0) + w[2] + kUnitGap + w[3];
+        const int32_t total = hoursWidth(text, c.digits, c.units, w);
         int32_t x = kRingX - total / 2;
         for (int i = withHours ? 0 : 2; i < 4; ++i) {
             setText(todayParts_[i], text[i]);
-            place(todayParts_[i], Align::Left, x, kTodayBaseline, w[i] + 4);
-            x += w[i] + (i % 2 == 0 ? kUnitGap : kPartGap);
+            place(todayParts_[i], Align::Left, x, kRingY + c.valueBaseline, w[i] + 4);
+            x += w[i] + (i % 2 == 0 ? kHoursUnitGap : kHoursPartGap);
         }
     }
     for (int i = 0; i < 4; ++i) {
@@ -1213,24 +1480,26 @@ void Dashboard::updateStats(const Model& m) {
     lv_obj_invalidate(bars_);
 }
 
-// Left edge of day i's bar: a gap before each Monday sets the weeks apart, one
-// before today (the last day) sets it apart from the totals' days.
+// The days on the page: the window's but the last, today, which is on the ring.
+int Dashboard::shownDays() const {
+    return std::max(0, static_cast<int>(statsData_.days.size()) - 1);
+}
+
+// Left edge of day i's bar: a gap before each Monday sets the weeks apart.
 int32_t Dashboard::slotX(int i) const {
-    const int n = static_cast<int>(statsData_.days.size());
     int32_t gaps = 0;
     for (int j = 1; j <= i; ++j) {
         if (statsData_.days[j].weekday == 0) gaps += kWeekGap;
-        if (j == n - 1) gaps += kTodayGap;
     }
     return kSlotX + i * kSlotW + gaps;
 }
 
 void Dashboard::layoutStats() {
     const stats::Window& w = statsData_;
-    const int n = static_cast<int>(w.days.size());
-    // The days the totals count: all but today.
+    const int n = shownDays();
+    // The days shown are the days the totals count.
     setText(statsSince_, w.firstKey ? "since " + stats::shortDate(w.firstKey)
-                                    : "last " + std::to_string(n - 1) + " days");
+                                    : "last " + std::to_string(n) + " days");
 
     // The totals count full days only; before the first one, a line instead.
     const bool totals = w.fullDays > 0;
@@ -1277,7 +1546,7 @@ void Dashboard::layoutStats() {
     }
 
     uint32_t longest = 0;
-    for (const stats::Day& d : w.days) longest = std::max(longest, barSeconds(d));
+    for (int i = 0; i < n; ++i) longest = std::max(longest, barSeconds(w.days[i]));
     barsScaleS_ = std::max(kBarsMinScaleS, longest + kBarsHeadroomS);
     auto barTop = [&](uint32_t seconds) {
         return kBarsBase - static_cast<int32_t>(uint64_t(seconds) * (kBarsBase - kBarsTop) / barsScaleS_);
@@ -1288,22 +1557,20 @@ void Dashboard::layoutStats() {
     place(goalLabel_, Align::Left, right + 6, barTop(statsGoalS_) + 5, 50);
 
     static const char kWeekdays[] = "MTWTFSS";
-    for (int i = 0; i < stats::kShownDays; ++i) {
+    for (int i = 0; i < stats::kDays; ++i) {
         const bool used = i < n;
         setVisible(dayNumbers_[i], used);
         setVisible(weekdays_[i], used);
         setVisible(barMinutes_[i], used && w.days[i].tracked);
         if (!used) continue;
         const stats::Day& d = w.days[i];
-        const bool today = i == n - 1;
         const int32_t cx = slotX(i) + kBarW / 2;
         setText(dayNumbers_[i], std::to_string(d.dayOfMonth));
-        setTextColor(dayNumbers_[i], today ? kWhite : d.tracked ? kMuted : kUntracked);
+        setTextColor(dayNumbers_[i], d.tracked ? kMuted : kUntracked);
         place(dayNumbers_[i], Align::Center, cx, kDayNumberBaseline, kSlotW);
-        // Today is named instead: it stands apart, out of the totals.
-        setText(weekdays_[i], today ? std::string("today") : std::string(1, kWeekdays[d.weekday]));
-        setTextColor(weekdays_[i], today ? kLineLabel : d.tracked ? kOffDim : kUntracked);
-        place(weekdays_[i], Align::Center, cx, kWeekdayBaseline, today ? 2 * kSlotW : kSlotW);
+        setText(weekdays_[i], std::string(1, kWeekdays[d.weekday]));
+        setTextColor(weekdays_[i], d.tracked ? kOffDim : kUntracked);
+        place(weekdays_[i], Align::Center, cx, kWeekdayBaseline, kSlotW);
         if (!d.tracked) continue;
         // A day without walking gets a dash, so it does not read as missing.
         const bool walked = d.walkSeconds > 0;
@@ -1318,6 +1585,10 @@ void Dashboard::layoutStats() {
 
 // ---------------------------------------------------------------- drawing
 
+void Dashboard::onDrawRing(lv_event_t* e) {
+    static_cast<const Dashboard*>(lv_event_get_user_data(e))->drawRing(lv_event_get_layer(e));
+}
+
 void Dashboard::onDrawChart(lv_event_t* e) {
     static_cast<const Dashboard*>(lv_event_get_user_data(e))->drawChart(lv_event_get_layer(e));
 }
@@ -1331,9 +1602,9 @@ void Dashboard::onDrawStats(lv_event_t* e) {
 }
 
 void Dashboard::drawStats(lv_layer_t* layer) const {
-    if (!hasStatsData_ || statsData_.days.empty()) return;
+    const int n = shownDays();
+    if (!hasStatsData_ || n == 0) return;
     const std::vector<stats::Day>& days = statsData_.days;
-    const int n = static_cast<int>(days.size());
     const int32_t left = slotX(0), right = slotX(n - 1) + kBarW;
     auto heightOf = [&](uint32_t seconds) {
         return static_cast<int32_t>(uint64_t(seconds) * (kBarsBase - kBarsTop) / barsScaleS_);
@@ -1376,10 +1647,28 @@ void Dashboard::drawStats(lv_layer_t* layer) const {
             }
         }
     }
+}
 
-    // Today, underlined as "now" is on the day strip.
-    const int32_t t = slotX(n - 1);
-    drawRect(layer, t, kTodayLineY, t + kBarW - 1, kTodayLineY + 1, kNow);
+// Today's ring: the track, the parts in their colors (walking without the
+// strap striped, as on the statistics page) and, inside, a thin white arc for
+// each lap past the goal. The laps and a ring not split by pulse go gray
+// without the treadmill; the parts keep their colors: they are the day's record.
+void Dashboard::drawRing(lv_layer_t* layer) const {
+    drawRingArc(layer, 0, 360, kRingOuter, kRingWidth, kRingTrack);
+    const uint32_t live = ringUp_ ? kWhite : kOff;
+    for (const RingPiece& p : pieces_) {
+        if (p.part < 0) {
+            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, live, nullptr, true);
+        } else if (p.part == 0) {
+            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, kZoneColor[1],
+                        hasStripeRing ? &stripeRing : nullptr);
+        } else {
+            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, kZoneColor[p.part]);
+        }
+    }
+    for (int i = 0; i < kLapArcs; ++i) {
+        if (lapDegrees_[i] > 0) drawRingArc(layer, 0, lapDegrees_[i], lapRadius(i), kLapWidth, live, nullptr, true);
+    }
 }
 
 void Dashboard::drawChart(lv_layer_t* layer) const {

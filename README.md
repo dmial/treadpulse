@@ -11,21 +11,21 @@ A big, glanceable second screen for your treadmill: walking time, a daily goal r
 ## Features
 
 - **This walk, in big digits.** Walking time runs only while the belt moves, with the steps under it ([estimated from the speed](docs/how-it-works.md#steps)). Speed and incline next to it.
-- **Daily goal ring.** Minutes walked today out of your goal, and today's steps. Past the goal, a second, brighter lap. Tap the ring to count in hours and minutes ("1h 23m") instead.
+- **Daily goal ring.** Minutes walked today out of your goal, and today's steps. The ring is split by pulse, like a day's bar on the two-week page: walking without the strap striped, then each zone in its color, with its minutes outside the ring. Past the goal the ring holds the whole day, and each lap over the goal is a thin white arc inside it. Tap the ring to count in hours and minutes ("1h 23m") instead.
 - **Heart rate zones.** The pulse is colored by zone, with how far you are from the next threshold.
 - **Pulse chart of the walk** over the five zones as bands, the zone you are in now brighter, with your two thresholds named and the other zone borders dashed. The chart spans zones 1 to 5 only: a pulse under or over them runs as dots along the edge. Beside the bands, this walk's time in zone 1 and in each zone above it that the walk has reached. Plus where your pulse sat over the last 5 minutes. Between walks the last walk stays on screen, after a restart too; its chart and zone times are grey, as nothing goes into them any more, while the pulse number still follows the strap.
 - **Beeps** when the pulse crosses a threshold, and when the treadmill link drops mid-walk.
 - **Day strip:** when you walked today, with each walk's minutes over it.
-- **The last two weeks:** swipe sideways for a bar per day, split by pulse zone (striped where you walked without the strap), with weeks set apart and today after them, your average day in minutes and steps, the days on goal and in a row, and the average day's minutes in zones 2 to 5. The history stays on the board, so this works without the cloud; the dashboard comes back when the belt starts.
+- **The last two weeks:** swipe sideways for a bar per day before today, split by pulse zone (striped where you walked without the strap), with weeks set apart, your average day in minutes and steps, the days on goal and in a row, and the average day's minutes in zones 2 to 5. The history stays on the board, so this works without the cloud; the dashboard comes back when the belt starts.
 - **Every walk logged:** per-second data, segments at constant speed and incline, a summary. Uploaded to your own cloud storage as CSV; one line per walk also stays on the board for good. A walk under a minute (an accidental start) leaves no trace.
 - **Everything the strap sends, kept raw:** every beat-to-beat interval, and from a Polar H10 its ECG and accelerometer too, from a minute before the walk until the strap comes off after it (two minutes at most), while the pulse comes down. Nothing is worked out of it on the board; a script turns the file into CSV for whatever analysis comes later.
 - **No stale numbers:** grey means no fresh data from the treadmill or the strap.
 
 | Above the interval threshold | Daily goal met, in hours and minutes | After the walk |
 |---|---|---|
-| ![Pulse above the interval threshold](docs/images/interval.png) | ![Daily goal met: second lap, today's total as 2h 31m](docs/images/goal-met.png) | ![After the walk, two walks waiting for upload](docs/images/after-walk.png) |
+| ![Pulse above the interval threshold](docs/images/interval.png) | ![Daily goal met: the whole day split by pulse, a white arc for the minutes over, today's total as 2h 31m](docs/images/goal-met.png) | ![After the walk, two walks waiting for upload](docs/images/after-walk.png) |
 
-**Swipe sideways for the last two weeks.** One bar per day: the striped part is walking without the strap, the colors above it are the pulse zones, with each zone's minutes inside when they fit. Today stands apart on the right. On top, over the 14 days before today (today joins tomorrow): your average day in minutes and steps, how many of them reached the goal and how many in a row up to yesterday, and how many minutes of the average day fall into zones 2 to 5.
+**Swipe sideways for the last two weeks.** One bar for each of the 14 days before today: the striped part is walking without the strap, the colors above it are the pulse zones, with each zone's minutes inside when they fit. Today is on the ring and joins the page tomorrow. On top, over the same 14 days: your average day in minutes and steps, how many of them reached the goal and how many in a row up to yesterday, and how many minutes of the average day fall into zones 2 to 5.
 
 ![The last two weeks: a bar per day split by pulse zone, the average day and the days on goal](docs/images/two-weeks.png)
 

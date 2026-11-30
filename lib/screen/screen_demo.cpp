@@ -1,5 +1,6 @@
 #include "screen_demo.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace screen {
@@ -75,7 +76,27 @@ std::vector<Key> endingAt(float bpm) {
 uint32_t stepsOver(uint32_t seconds) { return seconds * 105 / 60; }
 
 constexpr uint32_t kWalkSeconds = 32 * 60 + 14;
-constexpr uint32_t kMorningWalks = 1750 + 1300;  // 7:10-7:40 and 9:30-9:52
+
+using Zones = std::array<uint32_t, pulse::kZoneCount + 1>;
+
+// Today's walks before the one shown, split by pulse as the history keeps
+// them: without the strap, and with it by zone ([0] under zone 1).
+struct Earlier {
+    uint32_t seconds = 0;
+    uint32_t noStrap = 0;
+    Zones zones{};
+
+    void without(uint32_t s) {
+        seconds += s;
+        noStrap += s;
+    }
+    void with(const Zones& z) {
+        for (size_t i = 0; i < z.size(); ++i) {
+            zones[i] += z[i];
+            seconds += z[i];
+        }
+    }
+};
 
 }  // namespace
 
@@ -83,7 +104,8 @@ const char* sceneName(int i) {
     static const char* const kNames[kSceneCount] = {
         "walk",     "over_ceiling", "interval",   "no_treadmill",
         "no_strap", "goal_met",     "fresh_walk", "pending_upload",
-        "upload_failed", "low_start", "at_rest",
+        "upload_failed", "low_start", "at_rest", "long_day",
+        "longer_day",
     };
     return i >= 0 && i < kSceneCount ? kNames[i] : "?";
 }
@@ -103,7 +125,10 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
     m.bpm = 131;
     m.today.segments = {at(7, 10, 7, 40, 1750), at(9, 30, 9, 52, 1300), at(14, 0, 14, 32)};
     m.today.nowSec = 14 * 3600 + 32 * 60;
-    uint32_t earlier = kMorningWalks;
+    // The morning: 7:10 without the strap, 9:30 with it.
+    Earlier earlier;
+    earlier.without(1750);
+    earlier.with({0, 300, 1000, 0, 0, 0});
 
     switch (i) {
         case 1:  // over the ceiling: zone 3
@@ -127,7 +152,9 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
                                 at(9, 55, 9, 58, 170),  at(11, 0, 11, 45, 2700),
                                 at(12, 30, 12, 50, 1200), at(13, 20, 13, 21, 40),
                                 at(14, 0, 14, 32)};
-            earlier = kMorningWalks + 170 + 2700 + 1200 + 40;
+            earlier.without(170);
+            earlier.with({0, 300, 1800, 500, 100, 0});
+            earlier.without(1200 + 40);
             break;
         case 6:  // three minutes into a walk
             seconds = 190;
@@ -169,6 +196,25 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
             m.speedKmh = 3.0f;
             m.inclinePct = 1.0f;
             break;
+        case 11:  // a long day: a lap past the goal and part of the next
+        case 12:  // a longer one still: two laps past the goal and part of a third
+            m.today.segments = {at(7, 10, 7, 40, 1750), at(9, 30, 9, 52, 1300),
+                                at(10, 0, 11, 0, 3500),  at(11, 15, 12, 30, 4300),
+                                at(12, 45, 13, 50, 3800), at(14, 0, 14, 32)};
+            earlier.without(3500);
+            earlier.with({0, 600, 3000, 500, 200, 0});
+            earlier.with({0, 500, 2600, 500, 150, 50});
+            if (i == 12) {
+                m.today.segments.insert(m.today.segments.begin(),
+                                        {at(6, 10, 7, 0, 2900), at(8, 0, 9, 20, 4600)});
+                std::sort(m.today.segments.begin(), m.today.segments.end(),
+                          [](const day::StripSegment& a, const day::StripSegment& b) {
+                              return a.startSec < b.startSec;
+                          });
+                earlier.without(2900);
+                earlier.with({0, 800, 3200, 500, 100, 0});
+            }
+            break;
         default:
             break;
     }
@@ -179,9 +225,20 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
     m.columns = h.columns(kChartColumns, kChartMinSpanS);
     m.chartSpanS = h.spanSeconds(kChartMinSpanS);
     m.today.segments.back().walkSeconds = m.walkSeconds;
-    m.today.totalSeconds = earlier + m.walkSeconds;
+    m.today.totalSeconds = earlier.seconds + m.walkSeconds;
     m.today.totalSteps = stepsOver(m.today.totalSeconds);
     m.today.walkCount = static_cast<int>(m.today.segments.size());
+
+    // Two weeks on the statistics page, today's day as above: it splits the ring.
+    m.hasStats = true;
+    m.stats = statsScene(1, goalSeconds);
+    stats::Day& today = m.stats.days.back();
+    today.walkSeconds = m.today.totalSeconds;
+    today.steps = m.today.totalSteps;
+    today.pulseSeconds = m.today.totalSeconds - earlier.noStrap;
+    for (size_t z = 0; z < today.zoneSeconds.size(); ++z) {
+        today.zoneSeconds[z] = earlier.zones[z] + m.walkZoneSeconds[z];
+    }
     return m;
 }
 

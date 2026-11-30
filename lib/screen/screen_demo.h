@@ -7,7 +7,7 @@
 namespace screen {
 namespace demo {
 
-constexpr int kSceneCount = 11;
+constexpr int kSceneCount = 13;
 
 // Short file-friendly name of a scene, e.g. "walk".
 const char* sceneName(int i);
