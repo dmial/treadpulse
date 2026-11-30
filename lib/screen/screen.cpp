@@ -141,8 +141,11 @@ constexpr int32_t kZonesX = 470, kZoneColW = 80, kZoneLineW = 62, kZoneLineH = 4
 constexpr int32_t kZonesCaptionBaseline = 62, kZoneMinutesBaseline = 100, kZoneLineY = 108;
 constexpr int32_t kZoneNameBaseline = 130;
 constexpr int32_t kBarsTop = 168, kBarsBase = 404;  // the longest day reaches kBarsTop
-// Fourteen bars and up to two gaps leave room for the goal ("2h") on the right.
+// Fourteen bars and two gaps between the weeks leave room for the goal ("2h")
+// on the right. Fourteen days hold two Mondays past the first day, unless the
+// first day is a Monday: then the missing gap's width goes into the steps.
 constexpr int32_t kSlotX = 30, kSlotW = 49, kWeekGap = 20, kBarW = 32;
+constexpr int32_t kFullPageGaps = 2;
 constexpr int32_t kBarMinutesGap = 8;  // a bar's top to its minutes' baseline
 constexpr int32_t kDayNumberBaseline = kBarsBase + 26, kWeekdayBaseline = kBarsBase + 48;
 constexpr int32_t kDividerTop = 150, kDividerBottom = kBarsBase + 52;
@@ -1500,13 +1503,21 @@ int Dashboard::shownDays() const {
     return std::max(0, static_cast<int>(statsData_.days.size()) - 1);
 }
 
-// Left edge of day i's bar: a gap before each Monday sets the weeks apart.
+// Left edge of day i's bar: a gap before each Monday sets the weeks apart. A
+// full page ends at the same right edge whatever the weekday: with one gap
+// instead of two (a Monday today) the steps get a little wider. A page of
+// fewer days fills from the left with the usual steps.
 int32_t Dashboard::slotX(int i) const {
-    int32_t gaps = 0;
-    for (int j = 1; j <= i; ++j) {
-        if (statsData_.days[j].weekday == 0) gaps += kWeekGap;
+    const int n = shownDays();
+    int32_t gaps = 0, allGaps = 0;
+    for (int j = 1; j < n; ++j) {
+        if (statsData_.days[j].weekday != 0) continue;
+        allGaps += kWeekGap;
+        if (j <= i) gaps += kWeekGap;
     }
-    return kSlotX + i * kSlotW + gaps;
+    const int32_t spread =
+        n == stats::kDays ? std::max<int32_t>(0, kFullPageGaps * kWeekGap - allGaps) * i / (n - 1) : 0;
+    return kSlotX + i * kSlotW + gaps + spread;
 }
 
 void Dashboard::layoutStats() {
