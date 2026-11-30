@@ -30,7 +30,8 @@ constexpr const char* kPulseCeilingName = "VT1";   // first ventilatory threshol
 constexpr const char* kPulseIntervalName = "VT2";  // second ventilatory threshold
 
 // The pulse chart marks where the pulse has been over the last minutes: a
-// corridor of its middle values with the average inside, the number on the right.
+// corridor from its lowest to its highest value with the average inside, the
+// number on the right.
 constexpr uint32_t kPulseLevelMinutes = 5;
 
 // Steps are estimated from the belt speed (the treadmill doesn't count them):

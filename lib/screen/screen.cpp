@@ -1410,14 +1410,15 @@ void Dashboard::drawChart(lv_layer_t* layer) const {
         lv_draw_line(layer, &d);
     }
 
-    // The pulse level: its corridor up to the walk's end and a tick where it
-    // starts, under the line; the average over it, reaching out to its number.
+    // The pulse level: its corridor up to the walk's end and its left edge
+    // marked where it starts, just as high, under the line; the average over
+    // it, reaching out to its number.
     const int32_t levelX = kChartX + levelFirst_;
     if (level_.valid) {
         const int32_t high = static_cast<int32_t>(std::lround(pulseY(level_.high)));
         const int32_t low = static_cast<int32_t>(std::lround(pulseY(level_.low)));
         drawRect(layer, levelX, high, kChartX + levelEnd_ - 1, low, kWhite, kLevelBandOpa);
-        drawRect(layer, levelX, high - 4, levelX, low + 4, kWhite, LV_OPA_50);
+        drawRect(layer, levelX, high, levelX, low, kWhite, LV_OPA_50);
     }
 
     // Pulse
