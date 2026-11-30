@@ -6,7 +6,8 @@
 // between minutes and hours and minutes.
 //
 // The ring is split by pulse, as a day's bar on the statistics page: walking
-// without the strap, then zone by zone, each part's minutes outside it. Past
+// without the strap, then zone by zone, each part's minutes outside it. The
+// gray rest of the ring, still to walk to the goal, has its minutes too. Past
 // the goal the ring holds the whole day, and each lap over the goal is a thin
 // white arc inside it, the next one further in.
 //
@@ -133,6 +134,9 @@ class Dashboard {
     // The ring's parts: walking without the strap, zone 1 (with the rest under
     // it, as on the statistics page), zones 2..5.
     static constexpr int kRingParts = pulse::kZoneCount + 1;
+    // The minutes beside the ring: each part's, then the gray rest's up to the goal.
+    static constexpr int kToGo = kRingParts;
+    static constexpr int kRingTags = kRingParts + 1;
     // Laps past the goal drawn as arcs inside the ring: the 2nd, 3rd and 4th.
     static constexpr int kLapArcs = 3;
 
@@ -182,6 +186,7 @@ class Dashboard {
     static std::vector<RingPiece> ringPieces(const TodayView& t);
     static std::array<int32_t, kLapArcs> lapDegrees(const TodayView& t);
     int lapArcCount() const;
+    static uint32_t toGoMinutes(const TodayView& t);
     void updatePartMinutes();
     void drawToday();
     std::string todayCaption(bool brief) const;
@@ -225,13 +230,13 @@ class Dashboard {
     lv_obj_t* clock_ = nullptr;
 
     lv_obj_t* ring_ = nullptr;                // drawn in drawRing()
-    lv_obj_t* partLabels_[kRingParts] = {};  // each part's minutes, outside the ring
+    lv_obj_t* partLabels_[kRingTags] = {};  // the minutes outside the ring, by kRingTags
     // What drawRing() draws and the minutes beside it, kept from the last
     // update(): the ring is redrawn, and its minutes placed, only when they change.
     std::vector<RingPiece> pieces_;
     std::array<int32_t, kLapArcs> lapDegrees_{};
     bool ringUp_ = false;
-    std::array<uint32_t, kRingParts> partMinutes_{};
+    std::array<uint32_t, kRingTags> partMinutes_{};
     lv_obj_t* todayValue_ = nullptr;
     lv_obj_t* todayCaption_ = nullptr;
     lv_obj_t* todaySteps_ = nullptr;

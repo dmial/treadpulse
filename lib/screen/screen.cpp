@@ -834,8 +834,9 @@ void Dashboard::updateRing(const Model& m) {
     // The ring is redrawn only when what it draws changes, not each second.
     std::vector<RingPiece> pieces = ringPieces(v);
     const std::array<int32_t, kLapArcs> laps = lapDegrees(v);
-    std::array<uint32_t, kRingParts> minutes;
+    std::array<uint32_t, kRingTags> minutes;
     for (int i = 0; i < kRingParts; ++i) minutes[i] = v.partS[i] / 60;
+    minutes[kToGo] = toGoMinutes(v);
     const bool redraw = pieces != pieces_ || laps != lapDegrees_ || up != ringUp_;
     if (redraw) {
         pieces_ = std::move(pieces);
@@ -925,9 +926,17 @@ int Dashboard::lapArcCount() const {
     return n;
 }
 
+// Minutes still to walk to the goal, rounded up so they add up with the count
+// in the centre (83 + 37 = 120); 0 from the goal on, when the ring has no gray.
+uint32_t Dashboard::toGoMinutes(const TodayView& t) {
+    return t.totalS >= t.goalS ? 0 : (t.goalS - t.totalS + 59) / 60;
+}
+
 // Each part's minutes outside the ring, at the middle of its part, in its
 // color; walking without the strap in gray, as no pulse. They stay in color
-// without the treadmill: they are the day's record, not a live value.
+// without the treadmill: they are the day's record, not a live value. The gray
+// rest of the ring up to the goal gets its minutes the same way, in the
+// captions' darker gray: minutes not walked yet, quieter than walked ones.
 void Dashboard::updatePartMinutes() {
     struct Tag {
         int part;
@@ -936,18 +945,15 @@ void Dashboard::updatePartMinutes() {
         int32_t left, top, right, bottom;  // the digits' ink
     };
     std::vector<Tag> tags;
-    for (const RingPiece& p : pieces_) {
-        if (p.part < 0) continue;
-        const uint32_t seconds = today_.partS[p.part];
-        if (seconds < 60) continue;
+    // Out from the ring by the gap, whichever way the stretch's middle faces:
+    // the label's nearest edge or corner keeps the same distance.
+    auto addTag = [&tags](int part, uint32_t seconds, uint32_t minutes, int32_t from, int32_t to) {
         Tag t;
-        t.part = p.part;
+        t.part = part;
         t.seconds = seconds;
-        t.text = std::to_string(seconds / 60);
+        t.text = std::to_string(minutes);
         const int32_t w = textWidth(t.text.c_str(), &geo_18);
-        // Out from the ring by the gap, whichever way the part's middle faces:
-        // the label's nearest edge or corner keeps the same distance.
-        const float a = (p.from + p.to) / 2.0f * kPi / 180.0f;
+        const float a = (from + to) / 2.0f * kPi / 180.0f;
         const float sx = std::sin(a), sy = -std::cos(a);
         const float r = kRingOuter + kPartMinutesGap + std::fabs(sx) * w / 2.0f + std::fabs(sy) * kZoneDigitH / 2.0f;
         const int32_t cx = static_cast<int32_t>(std::lround(kRingX + r * sx));
@@ -957,6 +963,15 @@ void Dashboard::updatePartMinutes() {
         t.top = cy - kZoneDigitH / 2;
         t.bottom = t.top + kZoneDigitH;
         tags.push_back(t);
+    };
+    for (const RingPiece& p : pieces_) {
+        if (p.part < 0) continue;
+        const uint32_t seconds = today_.partS[p.part];
+        if (seconds >= 60) addTag(p.part, seconds, seconds / 60, p.from, p.to);
+    }
+    if (partMinutes_[kToGo] > 0) {
+        const int32_t fill = pieces_.empty() ? 0 : pieces_.back().to;
+        addTag(kToGo, today_.goalS - today_.totalS, partMinutes_[kToGo], fill, 360);
     }
     std::stable_sort(tags.begin(), tags.end(), [](const Tag& x, const Tag& y) { return x.seconds > y.seconds; });
     std::vector<const Tag*> shown;
@@ -971,7 +986,7 @@ void Dashboard::updatePartMinutes() {
         if (clear) shown.push_back(&t);
     }
 
-    for (int i = 0; i < kRingParts; ++i) {
+    for (int i = 0; i < kRingTags; ++i) {
         const Tag* t = nullptr;
         for (const Tag* s : shown) {
             if (s->part == i) t = s;
@@ -979,7 +994,7 @@ void Dashboard::updatePartMinutes() {
         setVisible(partLabels_[i], t != nullptr);
         if (!t) continue;
         setText(partLabels_[i], t->text);
-        setTextColor(partLabels_[i], i == 0 ? kLineLabel : kZoneColor[i]);
+        setTextColor(partLabels_[i], i == kToGo ? kMuted : i == 0 ? kLineLabel : kZoneColor[i]);
         place(partLabels_[i], Align::Left, t->left, t->bottom, t->right - t->left + 4);
     }
 }
