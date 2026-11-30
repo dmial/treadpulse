@@ -53,18 +53,20 @@ void setUp() {
 
 void tearDown() {}
 
-void test_fourteen_days_end_today_with_weekdays() {
+// Two full weeks up to yesterday, then today.
+void test_fourteen_full_days_then_today_with_weekdays() {
     const stats::Window w = stats::lastDays({}, nullptr, utc("2026-01-01T10:00:00Z"),
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
-    TEST_ASSERT_EQUAL(14, w.days.size());
-    TEST_ASSERT_EQUAL(20261030, w.days.front().key);
-    TEST_ASSERT_EQUAL(4, w.days.front().weekday);  // Friday
+    TEST_ASSERT_EQUAL(stats::kShownDays, w.days.size());
+    TEST_ASSERT_EQUAL(15, w.days.size());
+    TEST_ASSERT_EQUAL(20261029, w.days.front().key);
+    TEST_ASSERT_EQUAL(3, w.days.front().weekday);  // Thursday
     TEST_ASSERT_EQUAL(20261112, w.days.back().key);
     TEST_ASSERT_EQUAL(3, w.days.back().weekday);  // Thursday
     TEST_ASSERT_EQUAL(12, w.days.back().dayOfMonth);
-    TEST_ASSERT_EQUAL(20261102, w.days[3].key);
-    TEST_ASSERT_EQUAL(0, w.days[3].weekday);  // Monday
-    TEST_ASSERT_EQUAL(13, w.fullDays);  // today is not over yet
+    TEST_ASSERT_EQUAL(20261102, w.days[4].key);
+    TEST_ASSERT_EQUAL(0, w.days[4].weekday);  // Monday
+    TEST_ASSERT_EQUAL(14, w.fullDays);  // today is not over yet
     TEST_ASSERT_EQUAL(0, w.firstKey);   // the history covers the whole window
 }
 
@@ -79,11 +81,11 @@ void test_days_before_the_history_are_not_tracked() {
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
     TEST_ASSERT_EQUAL(20261111, w.firstKey);
     TEST_ASSERT_EQUAL(1, w.fullDays);  // the 11th; the 12th is today
-    TEST_ASSERT_FALSE(w.days[11].tracked);
-    TEST_ASSERT_TRUE(w.days[12].tracked);
-    TEST_ASSERT_EQUAL_UINT32(900 + 2400, w.days[12].walkSeconds);
-    TEST_ASSERT_EQUAL_UINT32(2400, w.days[12].pulseSeconds);
-    TEST_ASSERT_EQUAL_UINT32(1800 + 1300, w.days[13].walkSeconds);
+    TEST_ASSERT_FALSE(w.days[12].tracked);
+    TEST_ASSERT_TRUE(w.days[13].tracked);
+    TEST_ASSERT_EQUAL_UINT32(900 + 2400, w.days[13].walkSeconds);
+    TEST_ASSERT_EQUAL_UINT32(2400, w.days[13].pulseSeconds);
+    TEST_ASSERT_EQUAL_UINT32(1800 + 1300, w.days[14].walkSeconds);
     TEST_ASSERT_EQUAL_UINT32(1560, w.zoneSeconds[2]);
     TEST_ASSERT_EQUAL_UINT32(60, w.zoneSeconds[0]);
     TEST_ASSERT_EQUAL_UINT32(900 + 2400, w.averageSeconds);
@@ -99,7 +101,6 @@ void test_goal_days_and_average_count_days_without_walks() {
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
     TEST_ASSERT_EQUAL(3, w.fullDays);  // the 10th, with no walk, counts too
     TEST_ASSERT_EQUAL(2, w.goalDays);
-    TEST_ASSERT_EQUAL(3, w.goalOf);
     TEST_ASSERT_EQUAL_UINT32((2 * kGoal + 60) / 3, w.averageSeconds);
 }
 
@@ -111,10 +112,10 @@ void test_walk_in_progress_shows_on_todays_bar() {
     TEST_ASSERT_EQUAL_UINT32(600, w.days.back().zoneSeconds[2]);
 }
 
-// Today shows on its bar but stays out of the averages until it is over: a
-// morning without a walk yet would pull them down. On goal, it joins the goal
-// days already, as in the days in a row.
-void test_today_stays_out_of_the_averages() {
+// Today shows on its bar but stays out of the totals until it is over: a
+// morning without a walk yet would pull them down. On goal too, so the totals
+// always count the same days.
+void test_today_stays_out_of_the_totals() {
     const std::vector<Entry> walks = {
         walkAt("2026-11-11T10:00:00Z", 3000, 3000, {0, 1200, 1800, 0, 0, 0}),
         walkAt("2026-11-12T10:00:00Z", kGoal, kGoal, {0, 0, kGoal, 0, 0, 0}),
@@ -123,27 +124,23 @@ void test_today_stays_out_of_the_averages() {
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
     TEST_ASSERT_EQUAL_UINT32(kGoal, w.days.back().walkSeconds);
     TEST_ASSERT_EQUAL(1, w.fullDays);
-    TEST_ASSERT_EQUAL(1, w.goalDays);  // today, on goal
-    TEST_ASSERT_EQUAL(2, w.goalOf);
+    TEST_ASSERT_EQUAL(0, w.goalDays);  // today is on goal, but not over
     TEST_ASSERT_EQUAL_UINT32(3000, w.averageSeconds);
     TEST_ASSERT_EQUAL_UINT32(1800, w.zoneSeconds[2]);
 }
 
-// Under its goal, today stays out of the goal days: it is not over yet.
-void test_today_joins_the_goal_days_once_on_goal() {
+// The walk in progress takes today to its goal: its bar shows it, the goal
+// days wait for tomorrow.
+void test_today_on_goal_stays_out_of_the_goal_days() {
     const std::vector<Entry> walks = {walkAt("2026-11-11T10:00:00Z", kGoal),
                                       walkAt("2026-11-12T08:00:00Z", kGoal - 600)};
     const Entry live = walkAt("2026-11-12T21:00:00Z", 600);
-    const stats::Window before = stats::lastDays(walks, nullptr, walks[0].startEpoch,
-                                                 utc("2026-11-12T21:40:00Z"), 0, kGoal);
-    TEST_ASSERT_EQUAL(1, before.goalDays);
-    TEST_ASSERT_EQUAL(1, before.goalOf);
-    const stats::Window after = stats::lastDays(walks, &live, walks[0].startEpoch,
-                                                utc("2026-11-12T21:40:00Z"), 0, kGoal);
-    TEST_ASSERT_EQUAL(2, after.goalDays);  // the walk in progress got today there
-    TEST_ASSERT_EQUAL(2, after.goalOf);
-    TEST_ASSERT_EQUAL(1, after.fullDays);
-    TEST_ASSERT_EQUAL_UINT32(kGoal, after.averageSeconds);
+    const stats::Window w = stats::lastDays(walks, &live, walks[0].startEpoch,
+                                            utc("2026-11-12T21:40:00Z"), 0, kGoal);
+    TEST_ASSERT_EQUAL_UINT32(kGoal, w.days.back().walkSeconds);
+    TEST_ASSERT_EQUAL(1, w.goalDays);
+    TEST_ASSERT_EQUAL(1, w.fullDays);
+    TEST_ASSERT_EQUAL_UINT32(kGoal, w.averageSeconds);
 }
 
 // The day ends at the reset hour: at 02:00 with a 4 o'clock reset, yesterday
@@ -164,26 +161,26 @@ void test_walk_past_midnight_counts_on_its_first_day() {
     const std::vector<Entry> walks = {walkAt("2026-11-11T23:50:00Z", 1200)};
     const stats::Window w = stats::lastDays(walks, nullptr, walks[0].startEpoch,
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
-    TEST_ASSERT_EQUAL_UINT32(1200, w.days[12].walkSeconds);
-    TEST_ASSERT_EQUAL_UINT32(0, w.days[13].walkSeconds);
+    TEST_ASSERT_EQUAL_UINT32(1200, w.days[13].walkSeconds);
+    TEST_ASSERT_EQUAL_UINT32(0, w.days[14].walkSeconds);
 }
 
 void test_walks_outside_the_window_are_left_out() {
-    const std::vector<Entry> walks = {walkAt("2026-10-29T10:00:00Z", 3000),
-                                      walkAt("2026-10-30T10:00:00Z", 1000)};
+    const std::vector<Entry> walks = {walkAt("2026-10-28T10:00:00Z", 3000),
+                                      walkAt("2026-10-29T10:00:00Z", 1000)};
     const stats::Window w = stats::lastDays(walks, nullptr, walks[0].startEpoch,
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
     TEST_ASSERT_EQUAL_UINT32(1000, w.days.front().walkSeconds);
-    TEST_ASSERT_EQUAL_UINT32(1000 / 13, w.averageSeconds);
+    TEST_ASSERT_EQUAL_UINT32(1000 / 14, w.averageSeconds);
 }
 
 // Summer time starts on 2026-03-29: that day has 23 hours and still gets its slot.
 void test_short_day_of_summer_time_keeps_its_slot() {
     const stats::Window w = stats::lastDays({}, nullptr, 0, utc("2026-03-29T23:30:00Z"), 0, kGoal);
     TEST_ASSERT_EQUAL(20260330, w.days.back().key);  // 00:30 local
-    TEST_ASSERT_EQUAL(20260329, w.days[12].key);
-    TEST_ASSERT_EQUAL(20260328, w.days[11].key);
-    TEST_ASSERT_EQUAL(20260317, w.days.front().key);
+    TEST_ASSERT_EQUAL(20260329, w.days[13].key);
+    TEST_ASSERT_EQUAL(20260328, w.days[12].key);
+    TEST_ASSERT_EQUAL(20260316, w.days.front().key);
 }
 
 void test_without_history_only_today_is_tracked() {
@@ -192,7 +189,7 @@ void test_without_history_only_today_is_tracked() {
     TEST_ASSERT_EQUAL_UINT32(0, w.averageSeconds);
     TEST_ASSERT_EQUAL(20261112, w.firstKey);
     TEST_ASSERT_TRUE(w.days.back().tracked);
-    TEST_ASSERT_FALSE(w.days[12].tracked);
+    TEST_ASSERT_FALSE(w.days[13].tracked);
 }
 
 // A day is on goal by the goal it was walked under, not today's.
@@ -215,7 +212,7 @@ void test_days_goal_is_its_last_walks() {
     };
     const stats::Window w = stats::lastDays(walks, nullptr, walks[1].startEpoch,
                                             utc("2026-11-12T21:40:00Z"), 0, kGoal);
-    TEST_ASSERT_EQUAL_UINT32(150 * 60, w.days[12].goalSeconds);
+    TEST_ASSERT_EQUAL_UINT32(150 * 60, w.days[13].goalSeconds);
     TEST_ASSERT_EQUAL(0, w.goalDays);
 }
 
@@ -245,21 +242,24 @@ void test_streak_counts_days_on_goal_up_to_yesterday() {
     TEST_ASSERT_EQUAL(2, streakOf(walks, "2026-11-12T21:40:00Z"));
 }
 
-// Today joins the run once it is on goal and does not break it before.
-void test_streak_takes_today_once_on_goal() {
-    std::vector<Entry> walks = {walkDaysAgo(1, kGoal), walkDaysAgo(0, kGoal - 60)};
+// Today stays out of the run, on goal or not, as out of the goal days: it
+// neither breaks the run before the goal nor adds to it after.
+void test_streak_leaves_today_out() {
+    std::vector<Entry> walks = {walkDaysAgo(1, kGoal)};
     TEST_ASSERT_EQUAL(1, streakOf(walks, "2026-11-12T21:40:00Z"));
-    walks.push_back(walkDaysAgo(0, 60));
-    walks.back().startEpoch += 3600;
-    TEST_ASSERT_EQUAL(2, streakOf(walks, "2026-11-12T21:40:00Z"));
+    walks.push_back(walkDaysAgo(0, kGoal + 600));
+    TEST_ASSERT_EQUAL(1, streakOf(walks, "2026-11-12T21:40:00Z"));
+    const Entry live = walkAt("2026-11-12T20:00:00Z", kGoal);
+    TEST_ASSERT_EQUAL(1, streakOf({walkDaysAgo(1, kGoal)}, "2026-11-12T21:40:00Z", &live));
 }
 
-void test_streak_takes_the_walk_in_progress() {
-    const std::vector<Entry> walks = {walkDaysAgo(1, kGoal), walkDaysAgo(0, 100 * 60)};
-    Entry live = walkAt("2026-11-12T20:00:00Z", 20 * 60);
-    TEST_ASSERT_EQUAL(2, streakOf(walks, "2026-11-12T21:40:00Z", &live));
+// A walk still going past midnight counts on the day it started: yesterday.
+void test_streak_takes_a_walk_in_progress_from_yesterday() {
+    const std::vector<Entry> walks = {walkDaysAgo(2, kGoal), walkDaysAgo(1, 100 * 60)};
+    Entry live = walkAt("2026-11-11T23:40:00Z", 20 * 60);
+    TEST_ASSERT_EQUAL(2, streakOf(walks, "2026-11-12T00:05:00Z", &live));
     live.walkSeconds = 19 * 60;
-    TEST_ASSERT_EQUAL(1, streakOf(walks, "2026-11-12T21:40:00Z", &live));
+    TEST_ASSERT_EQUAL(0, streakOf(walks, "2026-11-12T00:05:00Z", &live));
 }
 
 void test_streak_ends_on_a_day_without_walking() {
@@ -288,12 +288,12 @@ void test_short_date() {
 
 int main(int, char**) {
     UNITY_BEGIN();
-    RUN_TEST(test_fourteen_days_end_today_with_weekdays);
+    RUN_TEST(test_fourteen_full_days_then_today_with_weekdays);
     RUN_TEST(test_days_before_the_history_are_not_tracked);
     RUN_TEST(test_goal_days_and_average_count_days_without_walks);
     RUN_TEST(test_walk_in_progress_shows_on_todays_bar);
-    RUN_TEST(test_today_stays_out_of_the_averages);
-    RUN_TEST(test_today_joins_the_goal_days_once_on_goal);
+    RUN_TEST(test_today_stays_out_of_the_totals);
+    RUN_TEST(test_today_on_goal_stays_out_of_the_goal_days);
     RUN_TEST(test_today_ends_at_the_reset_hour);
     RUN_TEST(test_walk_past_midnight_counts_on_its_first_day);
     RUN_TEST(test_walks_outside_the_window_are_left_out);
@@ -304,8 +304,8 @@ int main(int, char**) {
     RUN_TEST(test_walk_without_a_goal_goes_by_todays);
     RUN_TEST(test_average_steps_count_full_days);
     RUN_TEST(test_streak_counts_days_on_goal_up_to_yesterday);
-    RUN_TEST(test_streak_takes_today_once_on_goal);
-    RUN_TEST(test_streak_takes_the_walk_in_progress);
+    RUN_TEST(test_streak_leaves_today_out);
+    RUN_TEST(test_streak_takes_a_walk_in_progress_from_yesterday);
     RUN_TEST(test_streak_ends_on_a_day_without_walking);
     RUN_TEST(test_streak_goes_back_past_the_window);
     RUN_TEST(test_streak_goes_by_each_days_own_goal);

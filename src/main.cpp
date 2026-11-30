@@ -182,7 +182,7 @@ void rememberWalk(const archive::Entry& e) {
     recentWalks.push_back(e);
     int64_t newest = 0;
     for (const archive::Entry& w : recentWalks) newest = std::max(newest, w.startEpoch);
-    const int64_t oldest = newest - static_cast<int64_t>(stats::kDays + 1) * 24 * 3600;
+    const int64_t oldest = newest - static_cast<int64_t>(stats::kShownDays + 1) * 24 * 3600;
     recentWalks.erase(std::remove_if(recentWalks.begin(), recentWalks.end(),
                                      [oldest](const archive::Entry& w) { return w.startEpoch < oldest; }),
                       recentWalks.end());
@@ -193,7 +193,7 @@ void loadHistory() {
         if (auto e = archive::parseEntry(line)) rememberWalk(*e);
     });
     boardlog::printf("[history] %u walks of the last %d days in memory\n",
-                     static_cast<unsigned>(recentWalks.size()), stats::kDays);
+                     static_cast<unsigned>(recentWalks.size()), stats::kShownDays);
 }
 
 // A kept walk goes to the history once it has a date: right away with a clock,

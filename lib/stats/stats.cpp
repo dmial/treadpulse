@@ -64,8 +64,8 @@ Window lastDays(const std::vector<archive::Entry>& entries, const archive::Entry
     const int firstKey = historyStart > 0 ? day::dayKey(historyStart, resetHour) : todayKey;
     const int64_t today = daysFromKey(todayKey);
 
-    for (int i = 0; i < count; ++i) {
-        const int64_t n = today - (count - 1 - i);
+    for (int i = 0; i <= count; ++i) {
+        const int64_t n = today - (count - i);
         Day d;
         d.key = keyFromDays(n);
         d.dayOfMonth = d.key % 100;
@@ -89,17 +89,8 @@ Window lastDays(const std::vector<archive::Entry>& entries, const archive::Entry
     };
     uint32_t total = 0, steps = 0;
     for (const Day& d : w.days) {
-        if (!d.tracked) continue;
-        if (d.key == todayKey) {
-            // Today is not over yet: in the goal days once on goal, in the averages tomorrow.
-            if (onGoal(d)) {
-                ++w.goalDays;
-                ++w.goalOf;
-            }
-            continue;
-        }
+        if (!d.tracked || d.key == todayKey) continue;  // today joins the totals tomorrow
         ++w.fullDays;
-        ++w.goalOf;
         if (onGoal(d)) ++w.goalDays;
         total += d.walkSeconds;
         steps += d.steps;
@@ -137,8 +128,9 @@ int DayTotals::streak(int64_t now, const archive::Entry* live, uint32_t goalSeco
         return t && t->walkSeconds >= (t->goalSeconds > 0 ? t->goalSeconds : goalSeconds);
     };
 
+    // From yesterday back: today is not over yet.
     const int64_t today = daysFromKey(day::dayKey(now, resetHour_));
-    int run = onGoal(totalOf(keyFromDays(today))) ? 1 : 0;
+    int run = 0;
     for (int64_t n = today - 1; onGoal(totalOf(keyFromDays(n))); --n) ++run;
     return run;
 }

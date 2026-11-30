@@ -1,5 +1,6 @@
 // The last two weeks of walking for the statistics page: each day's walking
-// time split by pulse zone, and the totals over those days.
+// time split by pulse zone, and the totals over those days. The totals count
+// the finished days only; today stands apart, with its bar alone.
 // Pure C++, no Arduino dependencies, so it can be unit-tested on the host.
 #pragma once
 
@@ -14,7 +15,8 @@
 
 namespace stats {
 
-constexpr int kDays = 14;
+constexpr int kDays = 14;              // the finished days the totals count
+constexpr int kShownDays = kDays + 1;  // and today after them
 
 struct Day {
     int key = 0;  // local calendar day, yyyymmdd
@@ -36,19 +38,16 @@ struct Day {
 
 struct Window {
     std::vector<Day> days;  // oldest first; the last one is today
-    // Over the full days: tracked and over, so not today. A morning without a
-    // walk yet would pull the averages down; today joins them tomorrow.
+    // Every total below counts the full days: tracked and over, so not today.
+    // A morning without a walk yet would pull them down; today joins them
+    // tomorrow. One rule for all of them, so they always agree.
     int fullDays = 0;
-    // Days at or over the daily goal, of goalOf days: the full days, and today
-    // once it is on goal, as in the days in a row. Until then today stays out,
-    // so a morning without a walk yet never counts against the goal.
-    int goalDays = 0;
-    int goalOf = 0;
+    int goalDays = 0;  // of the full days, at or over their goal
     uint32_t averageSeconds = 0;
     uint32_t averageSteps = 0;
     std::array<uint32_t, pulse::kZoneCount + 1> zoneSeconds{};
-    // Days in a row on goal up to today, over the whole history, not only this
-    // window (DayTotals::streak(); lastDays() leaves it 0).
+    // Full days in a row on goal up to yesterday, over the whole history, not
+    // only this window (DayTotals::streak(); lastDays() leaves it 0).
     int streakDays = 0;
     // The first day of the history when it falls inside the window (0: the
     // history covers the whole window).
@@ -58,12 +57,13 @@ struct Window {
     bool operator!=(const Window& o) const { return !(*this == o); }
 };
 
-// The `count` days up to today. `entries`: kept walks (others than these days
-// are ignored); `live`: the walk in progress, or nullptr; `historyStart`: the
-// start of the first walk ever kept, 0 if none yet (the history starts today).
-// A walk counts on the day it started, as on the day ring. `now` must be a set
-// clock; days follow the process time zone and `resetHour`. A day is on goal by
-// its own goal; `goalSeconds` stands in for a day without one.
+// The `count` full days up to yesterday, then today. `entries`: kept walks
+// (others than these days are ignored); `live`: the walk in progress, or
+// nullptr; `historyStart`: the start of the first walk ever kept, 0 if none yet
+// (the history starts today). A walk counts on the day it started, as on the
+// day ring. `now` must be a set clock; days follow the process time zone and
+// `resetHour`. A day is on goal by its own goal; `goalSeconds` stands in for a
+// day without one.
 Window lastDays(const std::vector<archive::Entry>& entries, const archive::Entry* live,
                 int64_t historyStart, int64_t now, int resetHour, uint32_t goalSeconds,
                 int count = kDays);
@@ -78,10 +78,11 @@ class DayTotals {
     // A kept walk, on the day it started.
     void add(const archive::Entry& e);
 
-    // Days in a row on goal up to `now`, each by its own goal (`goalSeconds`
-    // for walks kept without one). Today counts once it is on goal, with
-    // `live`, the walk in progress, or nullptr; until then it never breaks the
-    // run. A day without walking ends it.
+    // Full days in a row on goal up to yesterday, each by its own goal
+    // (`goalSeconds` for walks kept without one). Today stays out, on goal or
+    // not, as in the window's totals. `live`: the walk in progress, or
+    // nullptr; it counts on the day it started, which may be yesterday. A day
+    // without walking ends the run.
     int streak(int64_t now, const archive::Entry* live, uint32_t goalSeconds) const;
 
    private:

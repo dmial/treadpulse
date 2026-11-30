@@ -212,9 +212,9 @@ stats::Window statsScene(int i, uint32_t goalSeconds) {
         walk(0, 40, 40, {2, 14, 24, 0, 0, 0});
         start = kNov12 + 12 * 3600;
     } else {
-        const uint32_t plain[14] = {95, 130, 0, 110, 125, 60, 140, 118, 0, 85, 150, 122, 128, 70};
-        for (int d = 0; d < 14; ++d) {
-            if (plain[d] > 0) walk(13 - d, plain[d]);
+        const uint32_t plain[15] = {105, 95, 130, 0, 110, 125, 60, 140, 118, 0, 85, 150, 122, 128, 70};
+        for (int d = 0; d < 15; ++d) {
+            if (plain[d] > 0) walk(14 - d, plain[d]);
         }
         walk(10, 45, 45, {2, 8, 35, 0, 0, 0});    // base, zone 2
         walk(7, 50, 50, {1, 6, 30, 10, 3, 0});    // drifting into zone 3

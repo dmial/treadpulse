@@ -116,9 +116,10 @@ constexpr int32_t kWalkMinutesBaseline = kDayBarY - 1 - kDayTextGap;
 constexpr int32_t kHourBaseline = kDayBarY + kDayBarH - 1 + kDayTextGap + kCaptionCap;
 constexpr int32_t kWalkMinutesGap = 6;  // least room between two walks' minutes
 
-// Statistics page: the totals over the days on top (the average day in minutes
-// and steps, the days on goal and in a row, minutes in zones 2 to 5), then a
-// bar per day, weeks set apart. The totals share the zones' caption and rows.
+// Statistics page: the totals over the full days on top (the average day in
+// minutes and steps, the days on goal and in a row, minutes in zones 2 to 5),
+// then a bar per day, weeks set apart, today further apart: it joins the totals
+// tomorrow. The totals share the zones' caption and rows.
 constexpr int32_t kAverageX = 24, kGoalX = 210;
 constexpr int32_t kTotalsRow2Baseline = 136;
 constexpr int32_t kUnitGap = 5;  // a number to its unit
@@ -126,7 +127,9 @@ constexpr int32_t kZonesX = 470, kZoneColW = 80, kZoneLineW = 62, kZoneLineH = 4
 constexpr int32_t kZonesCaptionBaseline = 62, kZoneMinutesBaseline = 100, kZoneLineY = 108;
 constexpr int32_t kZoneNameBaseline = 130;
 constexpr int32_t kBarsTop = 168, kBarsBase = 404;  // the longest day reaches kBarsTop
-constexpr int32_t kSlotX = 30, kSlotW = 49, kWeekGap = 20, kBarW = 32;
+// Fifteen bars and up to three gaps leave room for the goal ("1h 30m") on the
+// right; today at least as far apart as a week.
+constexpr int32_t kSlotX = 24, kSlotW = 44, kWeekGap = 18, kTodayGap = 24, kBarW = 32;
 constexpr int32_t kBarMinutesGap = 8;  // a bar's top to its minutes' baseline
 constexpr int32_t kDayNumberBaseline = kBarsBase + 26, kWeekdayBaseline = kBarsBase + 48;
 constexpr int32_t kTodayLineY = kBarsBase + 55;
@@ -673,7 +676,7 @@ void Dashboard::buildStats() {
     lv_obj_set_size(bars_, kWidth, kHeight - kDividerTop);
     lv_obj_add_event_cb(bars_, onDrawStats, LV_EVENT_DRAW_MAIN, this);
     goalLabel_ = makeLabel(b, &geo_16, kLineLabel, Align::Left, 0, kBarsTop, 50);
-    for (int i = 0; i < stats::kDays; ++i) {
+    for (int i = 0; i < stats::kShownDays; ++i) {
         lv_obj_t* minutes = makeLabel(b, &geo_16, kWhite, Align::Center, 0, kBarsBase, kSlotW);
         lv_obj_set_style_bg_color(minutes, rgb(kBg), 0);
         lv_obj_set_style_bg_opa(minutes, LV_OPA_COVER, 0);
@@ -1210,20 +1213,24 @@ void Dashboard::updateStats(const Model& m) {
     lv_obj_invalidate(bars_);
 }
 
-// Left edge of day i's bar: a gap before each Monday sets the weeks apart.
+// Left edge of day i's bar: a gap before each Monday sets the weeks apart, one
+// before today (the last day) sets it apart from the totals' days.
 int32_t Dashboard::slotX(int i) const {
-    int weeks = 0;
+    const int n = static_cast<int>(statsData_.days.size());
+    int32_t gaps = 0;
     for (int j = 1; j <= i; ++j) {
-        if (statsData_.days[j].weekday == 0) ++weeks;
+        if (statsData_.days[j].weekday == 0) gaps += kWeekGap;
+        if (j == n - 1) gaps += kTodayGap;
     }
-    return kSlotX + i * kSlotW + weeks * kWeekGap;
+    return kSlotX + i * kSlotW + gaps;
 }
 
 void Dashboard::layoutStats() {
     const stats::Window& w = statsData_;
     const int n = static_cast<int>(w.days.size());
+    // The days the totals count: all but today.
     setText(statsSince_, w.firstKey ? "since " + stats::shortDate(w.firstKey)
-                                    : "last " + std::to_string(n) + " days");
+                                    : "last " + std::to_string(n - 1) + " days");
 
     // The totals count full days only; before the first one, a line instead.
     const bool totals = w.fullDays > 0;
@@ -1244,11 +1251,10 @@ void Dashboard::layoutStats() {
     };
     withUnit(average_, averageUnit_, std::to_string(w.averageSeconds / 60), kAverageX, kZoneMinutesBaseline);
     withUnit(steps_, stepsUnit_, groupThousands(w.averageSteps), kAverageX, kTotalsRow2Baseline);
-    // "6/13": the days on goal of the full days, as the averages count them,
-    // and today too once it is on goal.
+    // "6/14": the days on goal of the full days, as the averages count them.
     const std::string got = std::to_string(w.goalDays);
     setText(goalDays_, got);
-    setText(goalOf_, "/" + std::to_string(w.goalOf));
+    setText(goalOf_, "/" + std::to_string(w.fullDays));
     place(goalOf_, Align::Left, kGoalX + textWidth(got.c_str(), &geo_26) + 1, kZoneMinutesBaseline, 80);
     withUnit(streak_, streakUnit_, std::to_string(w.streakDays), kGoalX, kTotalsRow2Baseline);
 
@@ -1282,7 +1288,7 @@ void Dashboard::layoutStats() {
     place(goalLabel_, Align::Left, right + 6, barTop(statsGoalS_) + 5, 50);
 
     static const char kWeekdays[] = "MTWTFSS";
-    for (int i = 0; i < stats::kDays; ++i) {
+    for (int i = 0; i < stats::kShownDays; ++i) {
         const bool used = i < n;
         setVisible(dayNumbers_[i], used);
         setVisible(weekdays_[i], used);
@@ -1294,9 +1300,10 @@ void Dashboard::layoutStats() {
         setText(dayNumbers_[i], std::to_string(d.dayOfMonth));
         setTextColor(dayNumbers_[i], today ? kWhite : d.tracked ? kMuted : kUntracked);
         place(dayNumbers_[i], Align::Center, cx, kDayNumberBaseline, kSlotW);
-        setText(weekdays_[i], std::string(1, kWeekdays[d.weekday]));
+        // Today is named instead: it stands apart, out of the totals.
+        setText(weekdays_[i], today ? std::string("today") : std::string(1, kWeekdays[d.weekday]));
         setTextColor(weekdays_[i], today ? kLineLabel : d.tracked ? kOffDim : kUntracked);
-        place(weekdays_[i], Align::Center, cx, kWeekdayBaseline, kSlotW);
+        place(weekdays_[i], Align::Center, cx, kWeekdayBaseline, today ? 2 * kSlotW : kSlotW);
         if (!d.tracked) continue;
         // A day without walking gets a dash, so it does not read as missing.
         const bool walked = d.walkSeconds > 0;
@@ -1335,7 +1342,7 @@ void Dashboard::drawStats(lv_layer_t* layer) const {
     // A thin line between the weeks, midway through the gap before Monday.
     for (int i = 1; i < n; ++i) {
         if (days[i].weekday != 0) continue;
-        const int32_t x = slotX(i) - (kSlotW - kBarW + kWeekGap) / 2;
+        const int32_t x = (slotX(i - 1) + kBarW + slotX(i)) / 2;
         drawRect(layer, x, kDividerTop, x + 1, kDividerBottom, kRingTrack);
     }
     drawRect(layer, left, kBarsBase, right - 1, kBarsBase, kRingTrack);

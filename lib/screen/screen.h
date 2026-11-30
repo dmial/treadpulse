@@ -233,7 +233,7 @@ class Dashboard {
     lv_obj_t* stepsUnit_ = nullptr;
     lv_obj_t* goalCaption_ = nullptr;
     lv_obj_t* goalDays_ = nullptr;
-    lv_obj_t* goalOf_ = nullptr;  // "/13", gray
+    lv_obj_t* goalOf_ = nullptr;  // "/14", gray
     lv_obj_t* streak_ = nullptr;
     lv_obj_t* streakUnit_ = nullptr;
     lv_obj_t* zonesCaption_ = nullptr;
