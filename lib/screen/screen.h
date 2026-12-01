@@ -6,8 +6,9 @@
 // between minutes and hours and minutes.
 //
 // The ring is split by pulse, as a day's bar on the statistics page: walking
-// without the strap, then zone by zone, each part's minutes outside it. The
-// gray rest of the ring, still to walk to the goal, has its minutes too. Past
+// without the strap, then zone by zone, each part's minutes outside it (none
+// for a single part: they would repeat the centre). The gray rest of the ring,
+// still to walk to the goal, has its minutes too. Past
 // the goal the ring holds the whole day, and each lap over the goal is a thin
 // white arc inside it, the next one further in.
 //

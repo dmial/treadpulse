@@ -937,9 +937,10 @@ uint32_t Dashboard::toGoMinutes(const TodayView& t) {
 
 // Each part's minutes outside the ring, at the middle of its part, in its
 // color; walking without the strap in gray, as no pulse. They stay in color
-// without the treadmill: they are the day's record, not a live value. The gray
-// rest of the ring up to the goal gets its minutes the same way, in the
-// captions' darker gray: minutes not walked yet, quieter than walked ones.
+// without the treadmill: they are the day's record, not a live value. A single
+// walked part has none: its minutes would only repeat the count in the centre.
+// The gray rest of the ring up to the goal gets its minutes the same way, in
+// the captions' darker gray: minutes not walked yet, quieter than walked ones.
 void Dashboard::updatePartMinutes() {
     struct Tag {
         int part;
@@ -967,10 +968,12 @@ void Dashboard::updatePartMinutes() {
         t.bottom = t.top + kZoneDigitH;
         tags.push_back(t);
     };
+    int walkedParts = 0;
+    for (const RingPiece& p : pieces_) walkedParts += p.part >= 0 && today_.partS[p.part] >= 60;
     for (const RingPiece& p : pieces_) {
-        if (p.part < 0) continue;
-        const uint32_t seconds = today_.partS[p.part];
-        if (seconds >= 60) addTag(p.part, seconds, seconds / 60, p.from, p.to);
+        if (walkedParts >= 2 && p.part >= 0 && today_.partS[p.part] >= 60) {
+            addTag(p.part, today_.partS[p.part], today_.partS[p.part] / 60, p.from, p.to);
+        }
     }
     if (partMinutes_[kToGo] > 0) {
         const int32_t fill = pieces_.empty() ? 0 : pieces_.back().to;
