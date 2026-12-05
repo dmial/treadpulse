@@ -128,7 +128,7 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
     // The morning: 7:10 without the strap, 9:30 with it.
     Earlier earlier;
     earlier.without(1750);
-    earlier.with({0, 300, 1000, 0, 0, 0});
+    earlier.with({240, 60, 1000, 0, 0, 0});
 
     switch (i) {
         case 1:  // over the ceiling: zone 3
@@ -153,7 +153,7 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
                                 at(12, 30, 12, 50, 1200), at(13, 20, 13, 21, 40),
                                 at(14, 0, 14, 32)};
             earlier.without(170);
-            earlier.with({0, 300, 1800, 500, 100, 0});
+            earlier.with({200, 100, 1800, 500, 100, 0});
             earlier.without(1200 + 40);
             break;
         case 6:  // three minutes into a walk
@@ -202,8 +202,8 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
                                 at(10, 0, 11, 0, 3500),  at(11, 15, 12, 30, 4300),
                                 at(12, 45, 13, 50, 3800), at(14, 0, 14, 32)};
             earlier.without(3500);
-            earlier.with({0, 600, 3000, 500, 200, 0});
-            earlier.with({0, 500, 2600, 500, 150, 50});
+            earlier.with({300, 300, 3000, 500, 200, 0});
+            earlier.with({250, 250, 2600, 500, 150, 50});
             if (i == 12) {
                 m.today.segments.insert(m.today.segments.begin(),
                                         {at(6, 10, 7, 0, 2900), at(8, 0, 9, 20, 4600)});
@@ -212,7 +212,7 @@ Model scene(int i, uint32_t goalSeconds, const pulse::Borders& zones) {
                               return a.startSec < b.startSec;
                           });
                 earlier.without(2900);
-                earlier.with({0, 800, 3200, 500, 100, 0});
+                earlier.with({300, 500, 3200, 500, 100, 0});
             }
             break;
         default:
@@ -273,8 +273,8 @@ stats::Window statsScene(int i, uint32_t goalSeconds) {
         for (int d = 0; d < 15; ++d) {
             if (plain[d] > 0) walk(14 - d, plain[d]);
         }
-        walk(10, 45, 45, {2, 8, 35, 0, 0, 0});    // base, zone 2
-        walk(7, 50, 50, {1, 6, 30, 10, 3, 0});    // drifting into zone 3
+        walk(10, 45, 45, {6, 4, 35, 0, 0, 0});    // base, zone 2
+        walk(7, 50, 50, {4, 3, 30, 10, 3, 0});    // drifting into zone 3
         walk(3, 40, 40, {1, 5, 20, 6, 4, 4});     // intervals
         walk(0, 35, 35, {1, 4, 28, 2, 0, 0});
         start = kNov12 - 60 * kDay;

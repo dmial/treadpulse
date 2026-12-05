@@ -39,11 +39,13 @@ constexpr uint32_t kLineLabel = 0x9ca3af;
 constexpr uint32_t kDayTrack = 0x151a20;
 constexpr uint32_t kDayPast = 0x232a33;
 constexpr uint32_t kUntracked = 0x2a3038;  // days before the history began
-constexpr uint32_t kStripeBg = 0x439aa5;   // between the stripes: zone 1 at 65 %, calm but still striped
+// The pulse under zone 1 (rest): measured, but not yet a training load. A darker
+// zone 1, its own color; not gray, as gray means "no signal".
+constexpr uint32_t kRest = 0x397a84;
+constexpr uint32_t kStripeBg = 0x21494f;  // between the stripes: the rest's color at 60 %
 
-// Pulse by zone; rest (below zone 1) looks like zone 1. No gray here: gray
-// means "no signal".
-constexpr uint32_t kZoneColor[pulse::kZoneCount + 1] = {0x67e8f9, 0x67e8f9, 0x60a5fa,
+// Pulse by zone, [0] the rest under zone 1. No gray here: gray means "no signal".
+constexpr uint32_t kZoneColor[pulse::kZoneCount + 1] = {kRest,    0x67e8f9, 0x60a5fa,
                                                         0xfacc15, 0xfb923c, 0xef4444};
 // Zone bands behind the pulse line are faint; the band of the zone the pulse is
 // in now twice as strong, as its time beside the chart is bright.
@@ -131,13 +133,15 @@ constexpr int32_t kHourBaseline = kDayBarY + kDayBarH - 1 + kDayTextGap + kCapti
 constexpr int32_t kWalkMinutesGap = 6;  // least room between two walks' minutes
 
 // Statistics page: the totals over the full days on top (the average day in
-// minutes and steps, the days on goal and in a row, minutes in zones 2 to 5),
+// minutes and steps, the days on goal and in a row, minutes in zones 1 to 5),
 // then a bar per day, weeks set apart. Today is on the dashboard's ring; it
 // joins the page tomorrow. The totals share the zones' caption and rows.
 constexpr int32_t kAverageX = 24, kGoalX = 210;
 constexpr int32_t kTotalsRow2Baseline = 136;
 constexpr int32_t kUnitGap = 5;  // a number to its unit
-constexpr int32_t kZonesX = 470, kZoneColW = 80, kZoneLineW = 62, kZoneLineH = 4;
+constexpr int32_t kZonesX = 390, kZoneColW = 80, kZoneLineW = 62, kZoneLineH = 4;
+constexpr int32_t kZoneUnitGap = 4;  // a zone's minutes to their "min"
+constexpr int32_t kZoneColGap = 8;   // least room from a zone's "min" to the next zone
 constexpr int32_t kZonesCaptionBaseline = 62, kZoneMinutesBaseline = 100, kZoneLineY = 108;
 constexpr int32_t kZoneNameBaseline = 130;
 constexpr int32_t kBarsTop = 168, kBarsBase = 404;  // the longest day reaches kBarsTop
@@ -363,14 +367,15 @@ void drawPolyline(lv_layer_t* layer, const std::vector<lv_point_precise_t>& pts,
     lv_draw_line(layer, &d);
 }
 
-// Walking without the strap: diagonal stripes in zone 1's color, "pulse not
-// measured, most likely easy". One 6x6 tile, repeated over the area.
+// Walking without the strap: diagonal stripes in the rest's color, "pulse not
+// measured, most likely under zone 1" (a walk meant to train has the strap
+// on). One 6x6 tile, repeated over the area.
 constexpr int kTile = 6;
 uint16_t stripePixels[kTile * kTile];
 lv_image_dsc_t stripeTile;
 
 void makeStripeTile() {
-    const uint16_t on = lv_color_to_u16(rgb(kZoneColor[1])), off = lv_color_to_u16(rgb(kStripeBg));
+    const uint16_t on = lv_color_to_u16(rgb(kRest)), off = lv_color_to_u16(rgb(kStripeBg));
     for (int y = 0; y < kTile; ++y) {
         for (int x = 0; x < kTile; ++x) stripePixels[y * kTile + x] = (x + y) % kTile < 2 ? on : off;
     }
@@ -406,7 +411,7 @@ void drawStripes(lv_layer_t* layer, int32_t x1, int32_t y1, int32_t x2, int32_t 
 
 // The same stripes over the ring's whole square, for its part without the
 // strap: LVGL fills an arc from an image centred on the arc. ~66 KB, so from
-// the heap (PSRAM on the board); without it the part is plain zone 1.
+// the heap (PSRAM on the board); without it the part is plain rest color.
 lv_image_dsc_t stripeRing;
 bool hasStripeRing = false;
 
@@ -414,7 +419,7 @@ void makeStripeRing() {
     constexpr int32_t size = 2 * kRingOuter;
     auto* px = static_cast<uint16_t*>(lv_malloc(size_t(size) * size * sizeof(uint16_t)));
     if (!px) return;
-    const uint16_t on = lv_color_to_u16(rgb(kZoneColor[1])), off = lv_color_to_u16(rgb(kStripeBg));
+    const uint16_t on = lv_color_to_u16(rgb(kRest)), off = lv_color_to_u16(rgb(kStripeBg));
     for (int32_t y = 0; y < size; ++y) {
         for (int32_t x = 0; x < size; ++x) px[y * size + x] = (x + y) % kTile < 2 ? on : off;
     }
@@ -494,17 +499,16 @@ void drawPartMinutes(lv_layer_t* layer, int32_t x1, int32_t y1, int32_t x2, int3
 }
 
 // A day's bar from the bottom up: walking without the strap, then the pulse
-// zones from easy to hard (below zone 1 joins zone 1, as on the dashboard).
+// from the rest under zone 1 to zone 5. The ring's parts in the same order.
 struct BarPart {
     uint32_t seconds;
-    int zone;  // -1: without the strap
+    int zone;  // -1: without the strap, 0: the rest under zone 1, 1..5: zones
 };
 
 std::vector<BarPart> barParts(const stats::Day& d) {
     std::vector<BarPart> parts;
     parts.push_back({d.walkSeconds > d.pulseSeconds ? d.walkSeconds - d.pulseSeconds : 0, -1});
-    parts.push_back({d.zoneSeconds[0] + d.zoneSeconds[1], 1});
-    for (int z = 2; z <= pulse::kZoneCount; ++z) parts.push_back({d.zoneSeconds[z], z});
+    for (int z = 0; z <= pulse::kZoneCount; ++z) parts.push_back({d.zoneSeconds[z], z});
     return parts;
 }
 
@@ -702,7 +706,7 @@ void Dashboard::buildStats() {
     streakUnit_ = makeLabel(b, &geo_16, kMuted, Align::Left, kGoalX, kTotalsRow2Baseline, 100, "in a row");
     zonesCaption_ = makeLabel(b, &geo_16, kMuted, Align::Left, kZonesX, kZonesCaptionBaseline, 320,
                               "time in pulse zones, a day on average");
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < pulse::kZoneCount; ++i) {
         const int32_t x = kZonesX + i * kZoneColW;
         zoneMinutes_[i] = makeLabel(b, &geo_26, kOffDim, Align::Left, x, kZoneMinutesBaseline, kZoneColW);
         // "min" after the number, so it does not read as a pulse
@@ -712,7 +716,7 @@ void Dashboard::buildStats() {
         lv_obj_set_size(zoneLines_[i], kZoneLineW, kZoneLineH);
         lv_obj_set_style_radius(zoneLines_[i], kZoneLineH / 2, 0);
         zoneNames_[i] = makeLabel(b, &geo_16, kOffDim, Align::Left, x, kZoneNameBaseline, kZoneColW,
-                                  ("zone " + std::to_string(i + 2)).c_str());
+                                  ("zone " + std::to_string(i + 1)).c_str());
     }
     noFullDay_ = makeLabel(b, &geo_16, kMuted, Align::Left, kAverageX, kZoneMinutesBaseline, 600,
                            "Averages start after the first full day");
@@ -936,11 +940,12 @@ uint32_t Dashboard::toGoMinutes(const TodayView& t) {
 }
 
 // Each part's minutes outside the ring, at the middle of its part, in its
-// color; walking without the strap in gray, as no pulse. They stay in color
-// without the treadmill: they are the day's record, not a live value. A single
-// walked part has none: its minutes would only repeat the count in the centre.
-// The gray rest of the ring up to the goal gets its minutes the same way, in
-// the captions' darker gray: minutes not walked yet, quieter than walked ones.
+// color; walking without the strap in the color of its stripes. They stay in
+// color without the treadmill: they are the day's record, not a live value. A
+// single walked part has none: its minutes would only repeat the count in the
+// centre. The gray remainder of the ring up to the goal gets its minutes the
+// same way, in the captions' darker gray: minutes not walked yet, quieter than
+// walked ones.
 void Dashboard::updatePartMinutes() {
     struct Tag {
         int part;
@@ -1000,7 +1005,7 @@ void Dashboard::updatePartMinutes() {
         setVisible(partLabels_[i], t != nullptr);
         if (!t) continue;
         setText(partLabels_[i], t->text);
-        setTextColor(partLabels_[i], i == kToGo ? kMuted : i == 0 ? kLineLabel : kZoneColor[i]);
+        setTextColor(partLabels_[i], i == kToGo ? kMuted : i == 0 ? kRest : kZoneColor[i - 1]);
         place(partLabels_[i], Align::Left, t->left, t->bottom, t->right - t->left + 4);
     }
 }
@@ -1537,8 +1542,8 @@ void Dashboard::layoutStats() {
                         goalOf_, streak_, streakUnit_, zonesCaption_}) {
         setVisible(o, totals);
     }
-    for (int i = 0; i < 4; ++i) {
-        for (lv_obj_t* o : {zoneMinutes_[i], zoneUnits_[i], zoneLines_[i], zoneNames_[i]}) setVisible(o, totals);
+    for (int i = 0; i < pulse::kZoneCount; ++i) {
+        for (lv_obj_t* o : {zoneMinutes_[i], zoneLines_[i], zoneNames_[i]}) setVisible(o, totals);
     }
 
     // A number with its unit after it: "101 min", "11,240 steps", "4 in a row".
@@ -1556,18 +1561,22 @@ void Dashboard::layoutStats() {
     place(goalOf_, Align::Left, kGoalX + textWidth(got.c_str(), &geo_26) + 1, kZoneMinutesBaseline, 80);
     withUnit(streak_, streakUnit_, std::to_string(w.streakDays), kGoalX, kTotalsRow2Baseline);
 
-    // Minutes a day in zones 2..5 on average, over the same days as the average
-    // day, so they compare with it; in their colors, a zone under half a
-    // minute a day dim (as the zones the pulse is not in on the dashboard: gray
-    // means "no signal" there).
-    for (int i = 0; i < 4; ++i) {
-        const int z = i + 2;
+    // Minutes a day in zones 1..5 on average, the whole training load (the rest
+    // under zone 1 is not), over the same days as the average day, so they
+    // compare with it; in their colors, a zone under half a minute a day dim (as
+    // the zones the pulse is not in on the dashboard: gray means "no signal"
+    // there). Past 99 a day the "min" after the number gives way.
+    const int32_t unitW = textWidth("min", &geo_16);
+    for (int i = 0; i < pulse::kZoneCount; ++i) {
+        const int z = i + 1;
         const uint32_t minutes = minutesADay(w.zoneSeconds[z], w.fullDays);
         const bool any = minutes > 0;
         const std::string number = std::to_string(minutes);
         setText(zoneMinutes_[i], number);
         setTextColor(zoneMinutes_[i], any ? kZoneColor[z] : dimmed(kZoneColor[z]));
-        place(zoneUnits_[i], Align::Left, kZonesX + i * kZoneColW + textWidth(number.c_str(), &geo_26) + 4,
+        const int32_t numberW = textWidth(number.c_str(), &geo_26);
+        setVisible(zoneUnits_[i], totals && numberW + kZoneUnitGap + unitW <= kZoneColW - kZoneColGap);
+        place(zoneUnits_[i], Align::Left, kZonesX + i * kZoneColW + numberW + kZoneUnitGap,
               kZoneMinutesBaseline, kZoneColW);
         setTextColor(zoneUnits_[i], kMuted);
         setBg(zoneLines_[i], kZoneColor[z], any ? LV_OPA_COVER : kDimLineOpa);
@@ -1689,10 +1698,9 @@ void Dashboard::drawRing(lv_layer_t* layer) const {
         if (p.part < 0) {
             drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, live, nullptr, true);
         } else if (p.part == 0) {
-            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, kZoneColor[1],
-                        hasStripeRing ? &stripeRing : nullptr);
+            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, kRest, hasStripeRing ? &stripeRing : nullptr);
         } else {
-            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, kZoneColor[p.part]);
+            drawRingArc(layer, p.from, p.to, kRingOuter, kRingWidth, kZoneColor[p.part - 1]);
         }
     }
     for (int i = 0; i < kLapArcs; ++i) {

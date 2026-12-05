@@ -6,11 +6,11 @@
 // between minutes and hours and minutes.
 //
 // The ring is split by pulse, as a day's bar on the statistics page: walking
-// without the strap, then zone by zone, each part's minutes outside it (none
-// for a single part: they would repeat the centre). The gray rest of the ring,
-// still to walk to the goal, has its minutes too. Past
-// the goal the ring holds the whole day, and each lap over the goal is a thin
-// white arc inside it, the next one further in.
+// without the strap, then the rest under zone 1, then zone by zone, each
+// part's minutes outside it (none for a single part: they would repeat the
+// centre). The gray remainder of the ring, still to walk to the goal, has its
+// minutes too. Past the goal the ring holds the whole day, and each lap over
+// the goal is a thin white arc inside it, the next one further in.
 //
 // A second page, reached by a sideways swipe, shows the two weeks before today:
 // each day's walking split by pulse zone, and totals over them. Today is on the
@@ -132,10 +132,11 @@ class Dashboard {
     Page page() const { return page_; }
 
    private:
-    // The ring's parts: walking without the strap, zone 1 (with the rest under
-    // it, as on the statistics page), zones 2..5.
-    static constexpr int kRingParts = pulse::kZoneCount + 1;
-    // The minutes beside the ring: each part's, then the gray rest's up to the goal.
+    // The ring's parts, as a day's bar on the statistics page: [0] walking
+    // without the strap, then the pulse by zone, [1] the rest under zone 1 to
+    // [6] zone 5.
+    static constexpr int kRingParts = pulse::kZoneCount + 2;
+    // The minutes beside the ring: each part's, then the gray remainder's up to the goal.
     static constexpr int kToGo = kRingParts;
     static constexpr int kRingTags = kRingParts + 1;
     // Laps past the goal drawn as arcs inside the ring: the 2nd, 3rd and 4th.
@@ -289,10 +290,10 @@ class Dashboard {
     lv_obj_t* streak_ = nullptr;
     lv_obj_t* streakUnit_ = nullptr;
     lv_obj_t* zonesCaption_ = nullptr;
-    lv_obj_t* zoneMinutes_[4] = {};  // zones 2..5
-    lv_obj_t* zoneUnits_[4] = {};    // "min" after each
-    lv_obj_t* zoneLines_[4] = {};
-    lv_obj_t* zoneNames_[4] = {};
+    lv_obj_t* zoneMinutes_[pulse::kZoneCount] = {};  // zones 1..5
+    lv_obj_t* zoneUnits_[pulse::kZoneCount] = {};    // "min" after each
+    lv_obj_t* zoneLines_[pulse::kZoneCount] = {};
+    lv_obj_t* zoneNames_[pulse::kZoneCount] = {};
     lv_obj_t* noFullDay_ = nullptr;  // in place of the totals before the first full day
     lv_obj_t* bars_ = nullptr;
     lv_obj_t* goalLabel_ = nullptr;  // "2h" at the goal line
