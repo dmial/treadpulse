@@ -159,11 +159,13 @@ class Controller {
     bool starting() const { return wantStart_ || startedMs_.has_value(); }
 
     // Requests. A mode starts the belt if it stands (or resumes it after a
-    // pause), then sets its speed and incline. Steps (+1 / -1) work while the
+    // pause), then sets its speed and incline. Start only starts it: the
+    // treadmill's slowest, the incline as it is. Steps (+1 / -1) work while the
     // belt moves. Resume brings back the speed and incline from before the
     // pause (where the belt was heading, not its slowing down): the treadmill
     // itself starts again at its slowest. A refused stop is sent again.
     void mode(float kmh, float pct);
+    void start();
     void stepSpeed(int steps, uint32_t nowMs);
     void stepIncline(int steps, uint32_t nowMs);
     void pause(uint32_t nowMs);

@@ -28,13 +28,14 @@ The CSV files open in Numbers, Excel or anything that reads CSV.
 
 ## The remote
 
-A tap on speed or incline opens the remote: a drawer over the ring and the chart, under the top row (the numbers it changes stay in view) and above the day strip. It holds the walking modes from `src/user_config.h` (`kWalkModes`, two at most), speed and incline up and down by the treadmill's own step (0.1 km/h and 1 % on the Merach W50), pause and stop. It closes by another tap on the numbers, a swipe down, a mode, resume or stop, and by itself 6 seconds after the last touch on it. A sideways swipe still switches the page, and a button sends its command only on a tap, never on a swipe that started on it.
+A tap on speed or incline opens the remote: a drawer over the ring and the chart, under the top row (the numbers it changes stay in view) and above the day strip. It holds the walking modes from `src/user_config.h` (`kWalkModes`, two at most), speed and incline up and down by the treadmill's own step (0.1 km/h and 1 % on the Merach W50), start (pause while walking, resume while paused) and stop. It closes by another tap on the numbers, a swipe down, a mode, start, resume or stop, and by itself 6 seconds after the last touch on it. A sideways swipe still switches the page, and a button sends its command only on a tap, never on a swipe that started on it.
 
 The commands go to the treadmill's Fitness Machine Control Point, one at a time, each after the treadmill answered the one before (`lib/ftms/ftms_control.*`):
 
 - Before the first command the board asks for control; if the treadmill later answers "not permitted", it asks again and repeats the command.
 - A mode with the belt standing (or paused) sends start, then waits for the belt to move (the W50 counts down about 3 seconds and starts at 1.0 km/h), then sets the mode's speed and incline. With the belt moving it only sets them. Stop works during the countdown too, and cancels the mode.
-- After a pause or stop the W50 ignores a start for 5–6 seconds, though it answers it "success" (measured from 1 % and 12 % incline: the incline barely matters). So from the tap on pause or stop until the treadmill is ready again, the modes, + and −, pause and resume are dark; only stop stays lit. After a pause the treadmill says when it is ready (its training state turns to "manual mode"); after a stop it says nothing, and the board waits 7 seconds.
+- Start with the belt standing sends start only: the treadmill sets off at its slowest (1.0 km/h on the W50) at the incline it has, 0 after a stop or pause.
+- After a pause or stop the W50 ignores a start for 5–6 seconds, though it answers it "success" (measured from 1 % and 12 % incline: the incline barely matters). So from the tap on pause or stop until the treadmill is ready again, the modes, + and −, start and resume are dark; only stop stays lit. After a pause the treadmill says when it is ready (its training state turns to "manual mode"); after a stop it says nothing, and the board waits 7 seconds.
 - A treadmill that reports its state shows a start it took within a second ("pre-workout" or "started"). A start answered without that is sent again, and one held back while the treadmill isn't ready waits, but only for 10 seconds after the tap: the belt never sets off long after it.
 - Resume after a pause sends start, then brings back the speed and incline from before the pause (where the belt was heading, not the values it passed through while slowing down): the treadmill itself starts again at its slowest. This works for a pause from the treadmill's own remote too.
 - One target at a time: an incline waits until the treadmill shows the speed sent before it (6 seconds at most), and the other way round. The W50 drops a new speed when an incline command follows at once.
@@ -45,7 +46,15 @@ On connect the board reads which targets the treadmill accepts and its speed and
 
 The remote was tested on the Merach W50 only, told by its Bluetooth name (`MRK-T25-...`); there it is on by itself. On any other treadmill the drawer stays dark unless `kRemoteOnOtherTreadmills` in `src/user_config.h` is `true`: the commands are standard FTMS, so they may well work, but that treadmill's quirks are unknown. The workarounds above for the W50 are harmless elsewhere, at most a little slower; the one exception, sending an unconfirmed start again, applies only to a treadmill that has already confirmed a start (the W50 always does). A stop from the screen is a stop like the treadmill's own: the walk ends once the treadmill reports it (see [Walks](#walks)). The board's log has a line for every command sent (`[ble] -> set speed 3.70 km/h`), for every refusal, and for what the treadmill reports back: its status (`[ble] status: target speed 3.70 km/h`) and its training state (`[ble] training: manual mode`).
 
-The Merach W50 turns its Bluetooth off when it falls asleep, about 10 minutes after the last walk: the board can't reach it then, and one press on the treadmill's own remote wakes it. Awake, it starts from the screen.
+### Waking the treadmill
+
+The Merach W50 turns its Bluetooth off when it falls asleep, about 10 minutes after the last walk, so the commands above can't reach it. Its own radio remote still wakes it, and the board does it the remote's way: with the treadmill asleep, start and the modes stay lit, and a tap on one wakes the treadmill, waits until it is connected and takes commands (a few seconds), then starts the belt or the mode. The tap is dropped if the treadmill is not up within 40 seconds.
+
+The remote doesn't connect to anything. Each press sends a burst of Bluetooth LE advertisements (non-connectable, company 0xFFFF) with 15 bytes: the button, a press counter, and a constant part rotated by a number sent along (`lib/radio_remote/`, recorded from the W50's remote with a Mac on 2026-12-06). The treadmill wakes only to the remote's own address (C6:A6:A5:A4:A3:A2 on that remote): sent from the board's own address it stayed asleep.
+
+So the board first learns the remote: while it searches for the treadmill it hears every advertisement around, and one press of the remote nearby (the morning Play that wakes the treadmill is enough) gives it the remote's address, its advertisement and the counter. That is kept in flash (`radio` in the board's settings), so the board wakes the treadmill on its own from then on, across restarts; until then start and the modes stay dark while it sleeps. To wake it the board stops its search for a moment (the radio won't take another address while searching), takes the remote's address, and sends Play for 0.4 seconds with the next counter. What it sends is the remote press after which the treadmill came up, once it has seen one, with only the counter changed: a remote whose codes differ from the recorded ones (another batch) works too. Until then, and after such a press failed to wake it, it sends Play as recorded. The log shows every press heard (`[radio] heard Play/Pause #45 from c6:a6:a5:a4:a3:a2 ...`) and every wake sent (`[radio] wake: Play #54 from the remote's address ...`).
+
+Tested on one W50 and its remote, 2026-12-06: the treadmill was connected 6 seconds after the board's Play.
 
 ## Steps
 
@@ -157,6 +166,7 @@ If the board restarts mid-walk while the treadmill keeps going, you get two walk
 | Path | What it does |
 |---|---|
 | `lib/ftms/` | Parses treadmill data (FTMS); the remote's commands to the treadmill, one at a time. No Arduino dependencies |
+| `lib/radio_remote/` | The Merach W50 radio remote's packets: which button, the press counter, building one. No Arduino dependencies |
 | `lib/heart_rate/` | Parses heart rate strap data (Heart Rate Measurement). No Arduino dependencies |
 | `lib/strap/` | The strap's raw data: the `strap.bin` format, the queue in front of it, Polar's measurement commands (PMD). No Arduino dependencies |
 | `lib/walk/` | Walking time, walks, segments, distance, elevation gain, pulse stats; the per-second log format and power-loss recovery. No Arduino dependencies |
@@ -167,6 +177,7 @@ If the board restarts mid-walk while the treadmill keeps going, you get two walk
 | `lib/screen/` | The dashboard (LVGL): layout, pulse chart, ring, day strip, the remote drawer; Geologica fonts (`tools/make_fonts.sh`). No Arduino dependencies: the same code renders on a computer (`pio run -e sim`) |
 | `src/ble_link.*` | Bluetooth: scanning, connecting, subscribing, reconnecting (NimBLE) |
 | `src/treadmill_link.*` | Treadmill link on top of `ble_link`; sends the remote's commands |
+| `src/radio_remote_link.*` | The treadmill's own radio remote: learns it from one press, sends its Play to wake the treadmill |
 | `src/heart_rate_link.*` | Heart rate strap link on top of `ble_link`; starts a Polar strap's ECG and accelerometer and queues everything for `strap.bin` |
 | `src/display.*` | The board's RGB panel and its link to LVGL |
 | `src/touch.*` | The touch controller (GT911), polled over I2C, as LVGL's pointer |

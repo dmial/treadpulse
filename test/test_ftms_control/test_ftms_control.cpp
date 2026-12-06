@@ -133,6 +133,39 @@ void test_mode_from_standstill_starts_then_sets() {
     TEST_ASSERT_FALSE(c.busy());
 }
 
+void test_start_from_standstill_only_starts() {
+    Controller c = w50();
+    c.belt(0.0f, 0.0f, false);
+    c.start();
+    TEST_ASSERT_EQUAL_UINT8(ftms::kRequestControl, sendOk(c, 0)[0]);
+    TEST_ASSERT_EQUAL_UINT8(ftms::kStart, sendOk(c, 10)[0]);
+    c.start();  // a second tap during the countdown
+    TEST_ASSERT_FALSE(c.next(1000).has_value());
+    c.belt(1.0f, 0.0f, false);
+    TEST_ASSERT_FALSE(c.next(3300).has_value());  // the treadmill's own speed stays
+    TEST_ASSERT_FALSE(c.busy());
+}
+
+void test_start_after_a_stop_brings_nothing_back() {
+    Controller c = walking(4.7f, 11.0f);
+    c.stop(100);
+    assertBytes({0x08, 0x01}, c.next(100));
+    c.answer(ok(ftms::kStopOrPause), 100);
+    c.belt(0.0f, 0.0f, false);
+    c.start();
+    TEST_ASSERT_FALSE(c.next(5000).has_value());  // not ready yet after the stop
+    assertBytes({0x07}, c.next(100 + Controller::kNotReadyMs));
+    c.answer(ok(ftms::kStart), 7100);
+    c.belt(1.0f, 0.0f, false);
+    TEST_ASSERT_FALSE(c.next(8000).has_value());  // no 4.7 km/h, no 11 %
+}
+
+void test_start_while_walking_does_nothing() {
+    Controller c = walking(3.7f, 1.0f);
+    c.start();
+    TEST_ASSERT_FALSE(c.busy());
+}
+
 void test_mode_while_walking_only_sets() {
     Controller c = walking(3.7f, 1.0f);
     c.mode(4.7f, 11.0f);
@@ -625,6 +658,9 @@ int main(int, char**) {
     RUN_TEST(test_command_bytes_and_answers);
     RUN_TEST(test_range_keeps_values_on_its_grid);
     RUN_TEST(test_mode_from_standstill_starts_then_sets);
+    RUN_TEST(test_start_from_standstill_only_starts);
+    RUN_TEST(test_start_after_a_stop_brings_nothing_back);
+    RUN_TEST(test_start_while_walking_does_nothing);
     RUN_TEST(test_mode_while_walking_only_sets);
     RUN_TEST(test_quick_steps_add_up);
     RUN_TEST(test_one_target_at_a_time);

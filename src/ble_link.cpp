@@ -20,9 +20,12 @@ size_t gLinkCount = 0;
 uint32_t gLastScanStartMs = 0;
 uint32_t gScanCycleMs = 0;  // scan duration + pause after it
 
+BleLink::AdvertHandler gAnyAdvert;
+
 class ScanCallbacks : public NimBLEScanCallbacks {
     void onResult(const NimBLEAdvertisedDevice* dev) override {
         for (size_t i = 0; i < gLinkCount; ++i) gLinks[i]->onAdvertisement(dev);
+        if (gAnyAdvert) gAnyAdvert(dev);
     }
 };
 
@@ -47,9 +50,14 @@ void BleLink::begin(NotifyHandler onNotify) {
         scan->setActiveScan(true);  // the device name usually arrives in the scan response
         scan->setInterval(100);
         scan->setWindow(100);
+        // Every advert, not one per device and scan: each press of the
+        // treadmill's radio remote comes from the same address.
+        scan->setDuplicateFilter(0);
     }
     if (gLinkCount < kMaxLinks) gLinks[gLinkCount++] = this;
 }
+
+void BleLink::onAnyAdvertisement(AdvertHandler handler) { gAnyAdvert = std::move(handler); }
 
 bool BleLink::scanning() { return gLinkCount > 0 && NimBLEDevice::getScan()->isScanning(); }
 

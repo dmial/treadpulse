@@ -36,6 +36,12 @@ class BleLink {
     // Name of the connected device. Read it from loop() only.
     const std::string& deviceName() const { return deviceName_; }
 
+    // Every advertisement the shared scanner hears, whatever link it is for:
+    // the treadmill's radio remote listens this way. Runs on the NimBLE host
+    // task; set it before the first begin().
+    using AdvertHandler = std::function<void(const NimBLEAdvertisedDevice* dev)>;
+    static void onAnyAdvertisement(AdvertHandler handler);
+
     // Call often from loop(): drives the shared scanner and connects every link.
     static void loopAll();
     // True while the shared scanner searches; it takes the whole radio meanwhile.

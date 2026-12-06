@@ -243,6 +243,12 @@ void Controller::mode(float kmh, float pct) {
     }
 }
 
+void Controller::start() {
+    if (!ready_ || moving()) return;
+    wantStop_ = wantPause_ = false;
+    if (!startedMs_) wantStart_ = true;  // none twice during the countdown
+}
+
 void Controller::stepSpeed(int steps, uint32_t nowMs) {
     if (!canSetSpeed() || !moving()) return;
     wantSpeed_ = speedRange_.clamp(speedTarget(nowMs, kQuickTapMs) + steps * speedRange_.step);

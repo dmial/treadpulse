@@ -1826,28 +1826,34 @@ void Dashboard::updateRemote(const Model& m) {
     // Right after a pause or stop the treadmill ignores what it is sent.
     const bool ready = control && m.canStart;
 
+    // Asleep, a start or a mode wakes the treadmill first.
+    const bool asleep = !m.treadmillUp && m.canWake;
+
     for (int i = 0; i < kMaxModes && i < static_cast<int>(s_.modes.size()); ++i) {
         const WalkMode& mode = s_.modes[i];
         const bool on = moving && std::fabs(m.speedKmh - mode.speedKmh) < kModeSpeedSlack &&
                         std::fabs(m.inclinePct - mode.inclinePct) < kModeInclineSlack;
-        styleButton(buttons_[i], ready && (m.canSetSpeed || m.canSetIncline), on ? kLookModeOn : kLookKey);
+        styleButton(buttons_[i], asleep || (ready && (m.canSetSpeed || m.canSetIncline)),
+                    on ? kLookModeOn : kLookKey);
     }
     styleButton(buttons_[kSpeedUp], ready && moving && m.canSetSpeed, kLookKey);
     styleButton(buttons_[kSpeedDown], ready && moving && m.canSetSpeed, kLookKey);
     styleButton(buttons_[kInclineUp], ready && moving && m.canSetIncline, kLookKey);
     styleButton(buttons_[kInclineDown], ready && moving && m.canSetIncline, kLookKey);
 
-    // Paused, pause turns into resume.
+    // One key: start while the belt stands (or the treadmill sleeps), pause
+    // while it moves, resume while paused.
     RemoteButton& p = buttons_[kPauseKey];
-    const Icon icon = paused ? Icon::Play : Icon::Pause;
-    if (p.icon != icon) {
-        p.icon = icon;
-        p.tap.key = paused ? RemoteTap::Key::Resume : RemoteTap::Key::Pause;
-        setText(p.text, paused ? "resume" : "pause");
+    using Key = RemoteTap::Key;
+    const Key key = moving ? Key::Pause : paused ? Key::Resume : Key::Start;
+    if (p.tap.key != key) {
+        p.tap.key = key;
+        p.icon = key == Key::Pause ? Icon::Pause : Icon::Play;
+        setText(p.text, key == Key::Start ? "start" : key == Key::Resume ? "resume" : "pause");
         layoutIconAndText(p);
         lv_obj_invalidate(p.iconBox);
     }
-    styleButton(p, ready && (paused || moving), paused ? kLookResume : kLookKey);
+    styleButton(p, key == Key::Start ? asleep || ready : ready, key == Key::Pause ? kLookKey : kLookResume);
     styleButton(buttons_[kStopKey], paused || moving || (control && m.starting), kLookStop);
 
     setBg(speedMark_, m.treadmillUp ? kSpeed : kOff, LV_OPA_COVER);
@@ -1891,9 +1897,11 @@ void Dashboard::onRemoteButton(lv_event_t* e) {
     if (!b->enabled) return;
     const RemoteTap tap = b->tap;
     if (self->onRemote_) self->onRemote_(tap);
-    // A mode, resume or stop is the last tap for now: the dashboard comes back.
+    // A mode, start, resume or stop is the last tap for now: the dashboard comes back.
     using Key = RemoteTap::Key;
-    if (tap.key == Key::Mode || tap.key == Key::Resume || tap.key == Key::Stop) self->setRemoteOpen(false);
+    if (tap.key == Key::Mode || tap.key == Key::Start || tap.key == Key::Resume || tap.key == Key::Stop) {
+        self->setRemoteOpen(false);
+    }
 }
 
 void Dashboard::onRemoteTimer(lv_timer_t* t) {

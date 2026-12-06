@@ -14,7 +14,9 @@
 //
 // A tap on speed or incline opens the treadmill's remote: a drawer over the
 // ring and the chart with the walking modes, speed and incline up and down,
-// pause and stop. The top row and the day strip stay in view. It closes by
+// start (pause while walking, resume while paused) and stop. Asleep, the
+// treadmill is woken first by a start or a mode. The top row and the day strip
+// stay in view. It closes by
 // another tap there, a swipe down, a mode, resume or stop, or by itself a few
 // seconds after the last tap. The dashboard itself sends nothing: a tap on it
 // only opens the drawer, and a swipe never presses a button.
@@ -71,7 +73,7 @@ constexpr int kMaxModes = 2;
 
 // A tap on the remote, for the treadmill.
 struct RemoteTap {
-    enum class Key { Mode, SpeedUp, SpeedDown, InclineUp, InclineDown, Pause, Resume, Stop };
+    enum class Key { Mode, SpeedUp, SpeedDown, InclineUp, InclineDown, Start, Pause, Resume, Stop };
     Key key = Key::Mode;
     int mode = 0;  // Key::Mode: which of Settings::modes
 };
@@ -111,6 +113,9 @@ struct Model {
     bool paused = false;
     bool starting = false;
     bool canStart = true;
+    // The treadmill is away (asleep), but its radio remote was heard: a start
+    // or a mode wakes it the remote's way first, then starts the belt.
+    bool canWake = false;
 
     // From the chest strap; "---" and gray while there is no fresh pulse
     bool pulseUp = false;
@@ -233,7 +238,7 @@ class Dashboard {
         int look = -1;  // the colors last set, see styleButton()
         uint32_t ink = 0;
     };
-    // Modes first, then speed up and down, incline up and down, pause (or
+    // Modes first, then speed up and down, incline up and down, start (pause,
     // resume) and stop.
     static constexpr int kSpeedUp = kMaxModes, kSpeedDown = kMaxModes + 1, kInclineUp = kMaxModes + 2,
                          kInclineDown = kMaxModes + 3, kPauseKey = kMaxModes + 4, kStopKey = kMaxModes + 5;
