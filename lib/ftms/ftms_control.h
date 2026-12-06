@@ -120,8 +120,8 @@ class Controller {
     // With a treadmill that confirms the starts it takes: a start it answered
     // but did not confirm this long after is sent again, while the tap that
     // asked for it is at most kStartRetryMs old. A start held back while the
-    // treadmill is not ready waits as long.
-    static constexpr uint32_t kStartTakenMs = 2000;
+    // treadmill is not ready waits as long. The W50 confirms one 0.2 s after.
+    static constexpr uint32_t kStartTakenMs = 1200;
     static constexpr uint32_t kStartRetryMs = 10000;
 
     // For a treadmill that does not tell its ranges.

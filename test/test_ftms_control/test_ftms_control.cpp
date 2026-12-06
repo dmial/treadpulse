@@ -572,7 +572,7 @@ void test_an_ignored_start_is_given_up_after_kStartRetryMs() {
         }
         now += 100;
     }
-    TEST_ASSERT_EQUAL(5, starts);  // at 0, 2, 4, 6 and 8 s after the tap
+    TEST_ASSERT_EQUAL(9, starts);  // every 1.2 s from the tap: at 0, 1.2 ... 9.6 s
     TEST_ASSERT_FALSE(c.busy());
 }
 

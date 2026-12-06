@@ -1,15 +1,16 @@
 // The treadmill's own radio remote, through the board's Bluetooth: hears its
-// presses and sends its Play to wake the treadmill. Asleep (about 10 minutes
-// after the last walk) the Merach W50 turns its Bluetooth (FTMS) off, so the
-// FTMS link cannot start it, but it still hears the remote (radio_remote.h).
+// presses and sends its Play to wake the treadmill and start the belt, and its
+// Stop. Asleep (about 10 minutes after the last walk) the Merach W50 turns its
+// Bluetooth (FTMS) off, so the FTMS link cannot start it, but it still hears
+// the remote (radio_remote.h).
 //
-// Experimental (2026-12-06): every press heard and every Play sent goes to the
-// log as "[radio]". It can send only after hearing the remote once, now or
-// before a restart (it is kept in flash): then it sends from the remote's own
-// address, in the remote's own advertisement, with the next press counter.
-// From the board's own address the W50 did not wake (4 tries); from the
-// remote's it did (2026-12-06). What it sends is the remote press after which
-// the treadmill woke, once it has seen one; until then Play as recorded.
+// Every press heard and every press sent goes to the log as "[radio]". It can
+// send only after hearing the remote once, now or before a restart (it is kept
+// in flash): then it sends from the remote's own address, in the remote's own
+// advertisement, with the next press counter. From the board's own address the
+// W50 did not wake (4 tries); from the remote's it did (2026-12-06). Its Play
+// is the remote press after which the treadmill woke, once it has seen one;
+// until then Play as recorded.
 #pragma once
 
 #include <Arduino.h>
@@ -24,15 +25,21 @@ class RadioRemoteLink {
     // Loads the remote heard last (flash) and listens to the shared scanner
     // (BleLink); call before the first BleLink::begin().
     void begin();
-    // Call often from loop(): logs the presses heard, sends a Play asked for.
+    // Call often from loop(): logs the presses heard, sends the ones asked for.
     // treadmillUp: the treadmill is connected (for which press woke it).
     void loop(bool treadmillUp, uint32_t nowMs);
 
-    // The remote was heard at least once: a Play can be sent.
+    // The remote was heard at least once: its presses can be sent.
     bool known() const { return known_; }
-    // Sends Play from loop(), for kBurstMs.
-    void wake() { wakeAsked_ = true; }
-    // The treadmill did not come up after wake(): a press kept from the
+    // What a press is for. Wake and Start both send Play (the press that woke
+    // the treadmill before, once one was seen); Stop sends Stop.
+    enum class Press : uint8_t { Wake, Start, Stop };
+    // Sent from loop(), each for kBurstMs, one after another. A Stop drops a
+    // Start still waiting to go.
+    void press(Press p);
+    // A press waits to go, or is on the air.
+    bool sending() const;
+    // The treadmill did not come up after a wake: a press kept from the
     // remote is dropped, so the next wake sends the recorded Play.
     void wakeFailed();
 
@@ -51,7 +58,7 @@ class RadioRemoteLink {
 
     void onAdvert(const NimBLEAdvertisedDevice* dev);  // NimBLE host task
     void logPress(const Heard& h);
-    void sendPlay();
+    void send(Press p);
     void load();
     void save();
 
@@ -74,5 +81,7 @@ class RadioRemoteLink {
     radioremote::Packet candidate_;
     uint32_t candidateMs_ = 0;
     bool wasUp_ = false;
-    volatile bool wakeAsked_ = false;
+    // Presses waiting to go, oldest first (loop() only).
+    std::array<Press, 4> presses_{};
+    size_t pressCount_ = 0;
 };

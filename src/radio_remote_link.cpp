@@ -132,11 +132,28 @@ void RadioRemoteLink::loop(bool treadmillUp, uint32_t nowMs) {
         }
     }
 
-    if (wakeAsked_) {
-        wakeAsked_ = false;
-        sendPlay();
+    // One press at a time: the next waits until the last one's burst is over.
+    if (pressCount_ > 0 && !ble_gap_adv_active()) {
+        const Press p = presses_[0];
+        std::copy(presses_.begin() + 1, presses_.begin() + pressCount_, presses_.begin());
+        --pressCount_;
+        send(p);
     }
 }
+
+void RadioRemoteLink::press(Press p) {
+    if (p == Press::Stop) {
+        // A start not sent yet never goes: nothing to stop then, but Stop goes anyway.
+        size_t kept = 0;
+        for (size_t i = 0; i < pressCount_; ++i) {
+            if (presses_[i] != Press::Start) presses_[kept++] = presses_[i];
+        }
+        pressCount_ = kept;
+    }
+    if (pressCount_ < presses_.size()) presses_[pressCount_++] = p;
+}
+
+bool RadioRemoteLink::sending() const { return pressCount_ > 0 || ble_gap_adv_active(); }
 
 void RadioRemoteLink::logPress(const Heard& h) {
     const radioremote::Button b = radioremote::button(h.packet);
@@ -152,25 +169,25 @@ void RadioRemoteLink::logPress(const Heard& h) {
     }
 }
 
-void RadioRemoteLink::sendPlay() {
+void RadioRemoteLink::send(Press p) {
+    const char* what = p == Press::Wake ? "wake" : p == Press::Start ? "start" : "stop";
     if (!known_) {
-        boardlog::println("[radio] wake: the remote was not heard yet, nothing to send");
-        return;
-    }
-    if (ble_gap_adv_active()) {
-        boardlog::println("[radio] wake: still sending the last one");
+        boardlog::printf("[radio] %s: the remote was not heard yet, nothing to send\n", what);
         return;
     }
     uint8_t advert[kMaxAdvert];
     std::memcpy(advert, remote_.advert, remote_.advertLen);
     const int at = radioremote::findPacket(advert, remote_.advertLen);
     if (at < 0) return;  // loop() keeps only advertisements that have it
-    // The press that woke the treadmill before, with the next counter; until
-    // one was seen, Play as recorded from the W50's remote.
+    // Play: the press that woke the treadmill before, with the next counter;
+    // until one was seen, Play as recorded from the W50's remote. Stop as recorded.
     const uint8_t n = static_cast<uint8_t>(counter_ + 1);
-    const radioremote::Packet play = wakeKnown_ ? radioremote::withCounter(wakePacket_, n)
-                                                : radioremote::make(radioremote::Button::PlayPause, n, esp_random() & 7);
-    std::memcpy(advert + at, play.bytes, radioremote::kPacketSize);
+    const bool kept = p != Press::Stop && wakeKnown_;
+    const radioremote::Packet packet =
+        kept ? radioremote::withCounter(wakePacket_, n)
+             : radioremote::make(p == Press::Stop ? radioremote::Button::Stop : radioremote::Button::PlayPause, n,
+                                 esp_random() & 7);
+    std::memcpy(advert + at, packet.bytes, radioremote::kPacketSize);
 
     // From the remote's own address. The controller refuses a new random
     // address while it scans (HCI "command disallowed", rc 524), so the scan
@@ -179,7 +196,7 @@ void RadioRemoteLink::sendPlay() {
     if (scan->isScanning()) scan->stop();
     const int addrRc = ble_hs_id_set_rnd(remote_.address);
     if (addrRc != 0) {
-        boardlog::printf("[radio] wake: the remote's address was refused, rc %d; nothing sent\n", addrRc);
+        boardlog::printf("[radio] %s: the remote's address was refused, rc %d; nothing sent\n", what, addrRc);
         return;
     }
     int rc = ble_gap_adv_set_data(advert, remote_.advertLen);
@@ -191,8 +208,8 @@ void RadioRemoteLink::sendPlay() {
         params.itvl_max = kAdvertIntervalUnits;
         rc = ble_gap_adv_start(BLE_OWN_ADDR_RANDOM, nullptr, kBurstMs, &params, onAdvertEvent, nullptr);
     }
-    boardlog::printf("[radio] wake: %s #%u from the remote's address %s for %u ms, rc %d\n",
-                     wakeKnown_ ? "the press that woke it" : "Play", n,
+    boardlog::printf("[radio] %s: %s #%u from the remote's address %s for %u ms, rc %d\n", what,
+                     kept ? "the press that woke it" : radioremote::name(radioremote::button(packet)), n,
                      addressText(remote_.address, remote_.addressType).c_str(), static_cast<unsigned>(kBurstMs), rc);
     if (rc == 0) {
         counter_ = n;

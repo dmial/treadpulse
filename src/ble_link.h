@@ -33,6 +33,12 @@ class BleLink {
     void begin(NotifyHandler onNotify);
 
     bool connected() const { return connected_.load(); }
+    // While on, a device found waits: loopAll() connects to it only after
+    // (a connect holds loop() up for seconds). Use from loop() only.
+    void holdConnect(bool on) { hold_ = on; }
+    // How long the device has been neither connected nor heard advertising
+    // the service, counted from begin(); 0 while connected.
+    uint32_t silentMs() const;
     // Name of the connected device. Read it from loop() only.
     const std::string& deviceName() const { return deviceName_; }
 
@@ -44,6 +50,9 @@ class BleLink {
 
     // Call often from loop(): drives the shared scanner and connects every link.
     static void loopAll();
+    // While on, the shared scanner searches without its pauses: the treadmill
+    // was just woken and is found as soon as it advertises.
+    static void setHurry(bool on);
     // True while the shared scanner searches; it takes the whole radio meanwhile.
     static bool scanning();
 
@@ -83,9 +92,12 @@ class BleLink {
     std::atomic<bool> found_{false};
     NimBLEAddress foundAddress_;
     std::string foundName_;
+    // Last time the device was connected or heard advertising (millis()).
+    std::atomic<uint32_t> lastHeardMs_{0};
     // After a failed connect, ignore adverts for a while.
     std::atomic<bool> failed_{false};
     std::atomic<uint32_t> failedAtMs_{0};
+    bool hold_ = false;  // loop() only, see holdConnect()
 
     ClientCallbacks clientCallbacks_{this};
     NimBLEClient* client_ = nullptr;

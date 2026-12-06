@@ -33,6 +33,7 @@
 #include "touch.h"
 #include "treadmill_link.h"
 #include "uploader.h"
+#include "wake.h"
 #if __has_include("user_config.h")
 #include "user_config.h"
 #else
@@ -110,17 +111,60 @@ stats::DayTotals dayTotals(userconfig::kDayResetHour);
 bool wasLinkUp = false;
 bool wasMoving = false;
 
-// A start or a mode tapped while the treadmill slept: the radio remote's Play
-// wakes it, and the tap goes out once it is connected and takes commands.
-constexpr uint32_t kWakeWaitMs = 40UL * 1000;     // dropped if it is not up by then
-constexpr uint32_t kAfterWakeSettleMs = 2000;     // from taking commands to the start
-struct AfterWake {
-    bool on = false;
-    std::optional<int> mode;  // a mode, or a plain start
-    uint32_t askedMs = 0;
-    std::optional<uint32_t> readyMs;
+// A start or a mode tapped while the treadmill sleeps: its radio remote's Play
+// wakes it, a second Play starts the belt, Bluetooth does the rest (wake.h).
+wake::WakeStart wakeStart;
+// The treadmill neither connected nor advertising this long is asleep: a start
+// or a mode wakes it by radio. Before that it may be awake and out of touch
+// (the board just started, the link just dropped), and Play would pause its belt.
+constexpr uint32_t kAsleepAfterMs = 15000;
+
+// Asleep for sure, and its radio remote known: a start or a mode wakes it.
+bool canWakeNow() { return radioRemote.known() && treadmill.silentMs() >= kAsleepAfterMs; }
+
+// "mode 3.7 km/h, 1 %" or "start", for the log.
+std::string tapText(std::optional<int> mode) {
+    if (!mode) return "start";
+    const userconfig::WalkMode& m = userconfig::kWalkModes[*mode];
+    char text[40];
+    snprintf(text, sizeof(text), "mode %.1f km/h, %.0f %%", m.speedKmh, m.inclinePct);
+    return text;
+}
+
+// What waking asks for, carried out and logged.
+class WakeActions : public wake::WakeStart::Actions {
+   public:
+    void radioPlay(bool start) override {
+        if (start) {
+            boardlog::printf("[remote] starting the belt by radio, %lu ms after the tap\n",
+                             static_cast<unsigned long>(millis() - wakeStart.tapMs()));
+        }
+        radioRemote.press(start ? RadioRemoteLink::Press::Start : RadioRemoteLink::Press::Wake);
+    }
+    void radioStop() override {
+        boardlog::println("[remote] stopping by radio what the radio start may have set off");
+        radioRemote.press(RadioRemoteLink::Press::Stop);
+    }
+    void overBluetooth(std::optional<int> mode, bool beltMoving) override {
+        boardlog::printf("[remote] the treadmill takes commands %lu s after the tap, its belt %s\n",
+                         static_cast<unsigned long>((millis() - wakeStart.tapMs()) / 1000),
+                         beltMoving ? "moving: the radio start took" : "standing");
+        ftms::Controller& c = treadmill.control();
+        if (mode || !beltMoving) boardlog::printf("[remote] %s\n", tapText(mode).c_str());
+        if (mode) {
+            const userconfig::WalkMode& m = userconfig::kWalkModes[*mode];
+            c.mode(m.speedKmh, m.inclinePct);
+        } else if (!beltMoving) {
+            c.start();
+        }
+    }
+    void gaveUp() override {
+        boardlog::printf("[remote] the treadmill took no commands within %lu s: the tap is dropped\n",
+                         static_cast<unsigned long>(wake::WakeStart::kGiveUpMs / 1000));
+        radioRemote.wakeFailed();
+    }
 };
-AfterWake afterWake;
+WakeActions wakeActions;
 
 bool clockDue(uint32_t now) {
     return !clocksync::isSynced() || now - lastClockSyncMs >= kClockResyncMs;
@@ -462,7 +506,9 @@ void tick(uint32_t now) {
     m.paused = control.paused();
     m.starting = control.starting();
     m.canStart = control.readyForStart(millis());
-    m.canWake = radioRemote.known();
+    m.canWake = canWakeNow();
+    m.waking = wakeStart.active();
+    m.wakingMode = wakeStart.active() && wakeStart.mode() ? *wakeStart.mode() : -1;
     if (epoch > 0) {
         // The walk in progress counts on the statistics page too, as on the ring.
         archive::Entry liveEntry;
@@ -509,18 +555,24 @@ void onRemoteTap(const screen::RemoteTap& tap) {
     using Key = screen::RemoteTap::Key;
     ftms::Controller& c = treadmill.control();
     const uint32_t now = millis();
-    // Asleep (not connected), a start or a mode wakes the treadmill first.
-    if ((tap.key == Key::Mode || tap.key == Key::Start) && !c.ready()) {
-        if (!radioRemote.known()) return;
-        if (!afterWake.on) {
-            boardlog::println("[remote] the treadmill sleeps: waking it first");
-            radioRemote.wake();
-            afterWake.askedMs = now;
-            afterWake.readyMs.reset();
+    const bool startKey = tap.key == Key::Mode || tap.key == Key::Start;
+    // Asleep, a start or a mode wakes the treadmill first; until it takes
+    // commands, the last such tap is the one it gets.
+    if (startKey && (wakeStart.active() || (!c.ready() && canWakeNow()))) {
+        const std::optional<int> mode = tap.key == Key::Mode ? std::optional<int>(tap.mode) : std::nullopt;
+        if (wakeStart.active()) {
+            boardlog::printf("[remote] while it wakes: %s instead\n", tapText(mode).c_str());
+        } else {
+            boardlog::printf("[remote] the treadmill sleeps: waking it for %s\n", tapText(mode).c_str());
         }
-        afterWake.on = true;
-        afterWake.mode = tap.key == Key::Mode ? std::optional<int>(tap.mode) : std::nullopt;
+        wakeStart.tap(mode, now, wakeActions);
         return;
+    }
+    if (startKey && !c.ready()) return;  // out of touch, not known to sleep: nothing to do
+    if (tap.key == Key::Stop && wakeStart.active()) {
+        boardlog::println("[remote] stop while it wakes: nothing is started");
+        wakeStart.cancel(c.ready(), wakeActions);
+        if (!c.ready()) return;  // otherwise stopped over Bluetooth below
     }
     switch (tap.key) {
         case Key::Mode: {
@@ -557,34 +609,6 @@ void onRemoteTap(const screen::RemoteTap& tap) {
             boardlog::println("[remote] stop");
             c.stop(now);
             break;
-    }
-}
-
-// Sends the tap that woke the treadmill once it takes commands.
-void startAfterWake(uint32_t now) {
-    if (!afterWake.on) return;
-    ftms::Controller& c = treadmill.control();
-    if (!c.ready()) {
-        afterWake.readyMs.reset();
-        if (now - afterWake.askedMs >= kWakeWaitMs) {
-            afterWake.on = false;
-            boardlog::printf("[remote] the treadmill did not wake within %lu s\n",
-                             static_cast<unsigned long>(kWakeWaitMs / 1000));
-            radioRemote.wakeFailed();
-        }
-        return;
-    }
-    if (!afterWake.readyMs) afterWake.readyMs = now;
-    if (now - *afterWake.readyMs < kAfterWakeSettleMs) return;
-    afterWake.on = false;
-    boardlog::printf("[remote] awake %lu s after the tap\n", static_cast<unsigned long>((now - afterWake.askedMs) / 1000));
-    if (afterWake.mode) {
-        const userconfig::WalkMode& mode = userconfig::kWalkModes[*afterWake.mode];
-        boardlog::printf("[remote] mode %.1f km/h, %.0f %%\n", mode.speedKmh, mode.inclinePct);
-        c.mode(mode.speedKmh, mode.inclinePct);
-    } else {
-        boardlog::println("[remote] start");
-        c.start();
     }
 }
 
@@ -625,9 +649,14 @@ void setup() {
 }
 
 void loop() {
+    // While the treadmill wakes, scan for it without the usual pauses, but
+    // connect only once the radio start is out: a connect holds loop() up for
+    // seconds, and the start would wait behind it.
+    BleLink::setHurry(wakeStart.active() && !treadmill.connected());
+    treadmill.holdConnect(wakeStart.radioStartPending() || radioRemote.sending());
     BleLink::loopAll();
-    startAfterWake(millis());
     treadmill.loop(millis());  // the remote's commands go out at once, not on the tick
+    wakeStart.loop(millis(), treadmill.control().ready(), treadmill.control().moving(), wakeActions);
     heartRate.loop();
     radioRemote.loop(treadmill.control().ready(), millis());
     display::loop();

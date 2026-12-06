@@ -33,6 +33,12 @@ class TreadmillLink {
     // ftms::remoteTestedOn) and, with `remoteOnOtherTreadmills`, any other one.
     void begin(bool remoteOnOtherTreadmills);
     Snapshot snapshot();
+    bool connected() const { return link_.connected(); }
+    // Neither connected nor heard advertising for this long (asleep, or out of
+    // reach); counted from begin(), 0 while connected.
+    uint32_t silentMs() const { return link_.silentMs(); }
+    // While on, the treadmill found is not connected to yet (BleLink::holdConnect()).
+    void holdConnect(bool on) { link_.holdConnect(on); }
 
     // Call often from loop(): passes the treadmill's answers to the controller
     // and writes the command due, if any.

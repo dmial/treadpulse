@@ -116,6 +116,10 @@ struct Model {
     // The treadmill is away (asleep), but its radio remote was heard: a start
     // or a mode wakes it the remote's way first, then starts the belt.
     bool canWake = false;
+    // A start or a mode tapped while it slept waits for it to wake and take
+    // commands: its key stays lit, the drawer open, stop cancels it.
+    bool waking = false;
+    int wakingMode = -1;  // the mode waited for; -1: a plain start
 
     // From the chest strap; "---" and gray while there is no fresh pulse
     bool pulseUp = false;
@@ -276,7 +280,7 @@ class Dashboard {
     void updateWalkMinutes();
     void updateStats(const Model& m);
     void updateRemote(const Model& m);
-    void styleButton(RemoteButton& b, bool enabled, int look);
+    void styleButton(RemoteButton& b, bool enabled, int look, bool framed = false);
     void keepRemoteOpen();
     void layoutStats();
     void loadPage();
@@ -413,6 +417,10 @@ class Dashboard {
     std::array<RemoteButton, kRemoteButtons> buttons_{};
     lv_timer_t* remoteTimer_ = nullptr;
     bool remoteOpen_ = false;
+    // A start or a mode wakes the treadmill now (asleep, or waking already):
+    // such a tap leaves the drawer open, showing the key waited for.
+    bool wakeKeys_ = false;
+    bool waking_ = false;  // as in the last update(): the drawer stays open
     std::function<void(const RemoteTap&)> onRemote_;
 
     bool todayInHours_ = false;

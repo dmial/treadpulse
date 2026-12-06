@@ -19,6 +19,7 @@ size_t gLinkCount = 0;
 // Unsigned "time since" comparisons stay correct when millis() wraps after 49 days.
 uint32_t gLastScanStartMs = 0;
 uint32_t gScanCycleMs = 0;  // scan duration + pause after it
+bool gHurry = false;        // no pause between scans (loop() only)
 
 BleLink::AdvertHandler gAnyAdvert;
 
@@ -42,6 +43,7 @@ void BleLink::listenAlso(uint16_t characteristicUuid, NotifyHandler onNotify) {
 
 void BleLink::begin(NotifyHandler onNotify) {
     onNotify_ = std::move(onNotify);
+    lastHeardMs_.store(millis());  // silence counts from here
 
     if (gLinkCount == 0) {
         NimBLEDevice::init("TreadmillDisplay");
@@ -61,14 +63,19 @@ void BleLink::onAnyAdvertisement(AdvertHandler handler) { gAnyAdvert = std::move
 
 bool BleLink::scanning() { return gLinkCount > 0 && NimBLEDevice::getScan()->isScanning(); }
 
+void BleLink::setHurry(bool on) { gHurry = on; }
+
+uint32_t BleLink::silentMs() const { return connected() ? 0 : millis() - lastHeardMs_.load(); }
+
 bool BleLink::needsDevice() const {
     if (connected_.load() || found_.load()) return false;
     return !failed_.load() || millis() - failedAtMs_.load() >= kRetryAfterFailureMs;
 }
 
 void BleLink::onAdvertisement(const NimBLEAdvertisedDevice* dev) {
-    if (!needsDevice()) return;
     if (!dev->isAdvertisingService(service_)) return;
+    lastHeardMs_.store(millis());
+    if (!needsDevice()) return;
 
     foundAddress_ = dev->getAddress();
     foundName_ = dev->getName();
@@ -78,6 +85,7 @@ void BleLink::onAdvertisement(const NimBLEAdvertisedDevice* dev) {
 
 void BleLink::onDisconnected(int reason) {
     boardlog::printf("[%s] disconnected, reason %d\n", tag_, reason);
+    lastHeardMs_.store(millis());
     connected_.store(false);
 }
 
@@ -88,10 +96,11 @@ void BleLink::loopAll() {
         BleLink* link = gLinks[i];
         // A disconnect that raced with subscribing would leave the flag stuck.
         if (link->connected() && !link->client_->isConnected()) link->connected_.store(false);
+        if (link->connected()) link->lastHeardMs_.store(millis());
     }
     for (size_t i = 0; i < gLinkCount; ++i) {
         BleLink* link = gLinks[i];
-        if (!link->found_.load()) continue;
+        if (!link->found_.load() || link->hold_) continue;
         const bool ok = link->connect();
         link->failedAtMs_.store(millis());
         link->failed_.store(!ok);
@@ -108,7 +117,7 @@ void BleLink::loopAll() {
     if (!anyNeedsDevice) return;
 
     NimBLEScan* scan = NimBLEDevice::getScan();
-    if (scan->isScanning() || millis() - gLastScanStartMs < gScanCycleMs) return;
+    if (scan->isScanning() || (!gHurry && millis() - gLastScanStartMs < gScanCycleMs)) return;
 
     scan->clearResults();
     scan->start(kScanDurationMs, false);

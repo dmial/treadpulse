@@ -1784,9 +1784,10 @@ void Dashboard::layoutIconAndText(RemoteButton& b) {
 }
 
 // The colors for a button: plain, the mode the belt runs in, stop, resume; a
-// button that does nothing now is dark with gray ink, whatever it is.
-void Dashboard::styleButton(RemoteButton& b, bool enabled, int look) {
-    const int key = enabled ? look : -2;
+// button that does nothing now is dark with gray ink, whatever it is. Framed:
+// a white frame around it, as around the mode the belt runs in.
+void Dashboard::styleButton(RemoteButton& b, bool enabled, int look, bool framed) {
+    const int key = enabled ? look + (framed ? 16 : 0) : -2;
     b.enabled = enabled;
     if (key == b.look) return;
     b.look = key;
@@ -1810,7 +1811,8 @@ void Dashboard::styleButton(RemoteButton& b, bool enabled, int look) {
     }
     lv_obj_set_style_bg_color(b.obj, rgb(bg), 0);
     lv_obj_set_style_bg_color(b.obj, rgb(pressed), LV_STATE_PRESSED);
-    lv_obj_set_style_border_opa(b.obj, enabled && look == kLookModeOn ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_opa(b.obj, enabled && (look == kLookModeOn || framed) ? LV_OPA_COVER : LV_OPA_TRANSP,
+                                0);
     b.ink = enabled ? kWhite : kOff;
     if (b.text) setTextColor(b.text, b.ink);
     if (b.speed) setTextColor(b.speed, enabled ? kSpeed : kOff);
@@ -1826,15 +1828,19 @@ void Dashboard::updateRemote(const Model& m) {
     // Right after a pause or stop the treadmill ignores what it is sent.
     const bool ready = control && m.canStart;
 
-    // Asleep, a start or a mode wakes the treadmill first.
+    // Asleep, a start or a mode wakes the treadmill first. While it wakes, the
+    // key tapped is lit as the mode the belt runs in (a start: framed) until
+    // the treadmill takes commands; another start or mode replaces it.
     const bool asleep = !m.treadmillUp && m.canWake;
+    wakeKeys_ = asleep || m.waking;
 
     for (int i = 0; i < kMaxModes && i < static_cast<int>(s_.modes.size()); ++i) {
         const WalkMode& mode = s_.modes[i];
         const bool on = moving && std::fabs(m.speedKmh - mode.speedKmh) < kModeSpeedSlack &&
                         std::fabs(m.inclinePct - mode.inclinePct) < kModeInclineSlack;
-        styleButton(buttons_[i], asleep || (ready && (m.canSetSpeed || m.canSetIncline)),
-                    on ? kLookModeOn : kLookKey);
+        const bool waitedFor = m.waking && m.wakingMode == i;
+        styleButton(buttons_[i], wakeKeys_ || (ready && (m.canSetSpeed || m.canSetIncline)),
+                    on || waitedFor ? kLookModeOn : kLookKey);
     }
     styleButton(buttons_[kSpeedUp], ready && moving && m.canSetSpeed, kLookKey);
     styleButton(buttons_[kSpeedDown], ready && moving && m.canSetSpeed, kLookKey);
@@ -1853,8 +1859,15 @@ void Dashboard::updateRemote(const Model& m) {
         layoutIconAndText(p);
         lv_obj_invalidate(p.iconBox);
     }
-    styleButton(p, key == Key::Start ? asleep || ready : ready, key == Key::Pause ? kLookKey : kLookResume);
-    styleButton(buttons_[kStopKey], paused || moving || (control && m.starting), kLookStop);
+    styleButton(p, key == Key::Start ? wakeKeys_ || ready : ready, key == Key::Pause ? kLookKey : kLookResume,
+                key == Key::Start && m.waking && m.wakingMode < 0);
+    // Stop also calls off a start that waits for the treadmill to wake.
+    styleButton(buttons_[kStopKey], paused || moving || (control && m.starting) || m.waking, kLookStop);
+
+    // The drawer stays open while the treadmill wakes (see onRemoteTimer())
+    // and closes once it takes commands, or the tap is dropped.
+    if (waking_ && !m.waking) setRemoteOpen(false);
+    waking_ = m.waking;
 
     setBg(speedMark_, m.treadmillUp ? kSpeed : kOff, LV_OPA_COVER);
     setBg(inclineMark_, m.treadmillUp ? kIncline : kOff, LV_OPA_COVER);
@@ -1897,15 +1910,21 @@ void Dashboard::onRemoteButton(lv_event_t* e) {
     if (!b->enabled) return;
     const RemoteTap tap = b->tap;
     if (self->onRemote_) self->onRemote_(tap);
-    // A mode, start, resume or stop is the last tap for now: the dashboard comes back.
+    // A mode, start, resume or stop is the last tap for now: the dashboard
+    // comes back. Not after a start or mode that wakes the treadmill: the
+    // drawer shows it waiting until the treadmill takes commands.
     using Key = RemoteTap::Key;
-    if (tap.key == Key::Mode || tap.key == Key::Start || tap.key == Key::Resume || tap.key == Key::Stop) {
-        self->setRemoteOpen(false);
-    }
+    const bool startKey = tap.key == Key::Mode || tap.key == Key::Start;
+    if (startKey && self->wakeKeys_) return;
+    if (startKey || tap.key == Key::Resume || tap.key == Key::Stop) self->setRemoteOpen(false);
 }
 
 void Dashboard::onRemoteTimer(lv_timer_t* t) {
-    static_cast<Dashboard*>(lv_timer_get_user_data(t))->setRemoteOpen(false);
+    auto* self = static_cast<Dashboard*>(lv_timer_get_user_data(t));
+    // Not while the treadmill wakes, even after loop() was held up for long
+    // (a Bluetooth connect takes up to 6 s): update() closes it after that.
+    if (self->waking_) return;
+    self->setRemoteOpen(false);
 }
 
 void Dashboard::onDrawIcon(lv_event_t* e) {
