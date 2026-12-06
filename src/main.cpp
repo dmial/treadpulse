@@ -446,6 +446,7 @@ void tick(uint32_t now) {
     m.canSetIncline = control.canSetIncline();
     m.paused = control.paused();
     m.starting = control.starting();
+    m.canStart = control.readyForStart(millis());
     if (epoch > 0) {
         // The walk in progress counts on the statistics page too, as on the ring.
         archive::Entry liveEntry;

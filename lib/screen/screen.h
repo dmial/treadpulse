@@ -101,13 +101,16 @@ struct Model {
     bool walking = false;
     bool beltMoving = false;   // the belt moves: the dashboard comes back from the statistics
     // The remote: the treadmill takes commands, which targets it accepts,
-    // whether it is paused (pause turns into resume) and whether a start is on
-    // its way (stop can cancel the countdown).
+    // whether it is paused (pause turns into resume), whether a start is on
+    // its way (stop can cancel the countdown) and whether it takes a start
+    // now (for a few seconds after a pause or stop it does not: modes, steps,
+    // pause and resume are dark then).
     bool canControl = false;
     bool canSetSpeed = false;
     bool canSetIncline = false;
     bool paused = false;
     bool starting = false;
+    bool canStart = true;
 
     // From the chest strap; "---" and gray while there is no fresh pulse
     bool pulseUp = false;

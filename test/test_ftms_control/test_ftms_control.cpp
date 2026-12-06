@@ -241,14 +241,15 @@ void test_resume_restores_speed_and_incline() {
     TEST_ASSERT_TRUE(c.paused());
 
     c.resume();
-    assertBytes({0x07}, c.next(5000));
-    c.answer(ok(ftms::kStart), 5000);
-    TEST_ASSERT_FALSE(c.next(6000).has_value());
+    TEST_ASSERT_FALSE(c.next(5000).has_value());  // not ready yet after the pause
+    assertBytes({0x07}, c.next(100 + Controller::kNotReadyMs));
+    c.answer(ok(ftms::kStart), 7100);
+    TEST_ASSERT_FALSE(c.next(8000).has_value());
     c.belt(1.0f, 0.0f, false);
-    assertBytes({0x02, 0xd6, 0x01}, c.next(8000));  // 4.70
-    c.answer(ok(ftms::kSetSpeed), 8000);
+    assertBytes({0x02, 0xd6, 0x01}, c.next(10000));  // 4.70
+    c.answer(ok(ftms::kSetSpeed), 10000);
     c.belt(4.7f, 0.0f, false);
-    assertBytes({0x03, 0x6e, 0x00}, c.next(8800));  // 11.0
+    assertBytes({0x03, 0x6e, 0x00}, c.next(10800));  // 11.0
 }
 
 // Paused on the treadmill's own remote: its status says so while the belt
@@ -277,12 +278,12 @@ void test_resume_brings_back_a_target_on_its_way() {
     sendOk(c, 2000);
     c.belt(0.0f, 0.0f, true);
     c.resume();
-    sendOk(c, 5000);
+    sendOk(c, 2000 + Controller::kNotReadyMs);  // start
     c.belt(1.0f, 0.0f, false);
-    assertBytes({0x02, 0xd6, 0x01}, c.next(8000));  // 4.70
-    c.answer(ok(ftms::kSetSpeed), 8000);
+    assertBytes({0x02, 0xd6, 0x01}, c.next(12000));  // 4.70
+    c.answer(ok(ftms::kSetSpeed), 12000);
     c.belt(4.7f, 0.0f, false);
-    assertBytes({0x03, 0x6e, 0x00}, c.next(8800));  // 11.0
+    assertBytes({0x03, 0x6e, 0x00}, c.next(12800));  // 11.0
 }
 
 void test_not_permitted_asks_for_control_again() {
@@ -448,6 +449,126 @@ void test_answers_to_something_else_are_ignored() {
     TEST_ASSERT_FALSE(c.busy());
 }
 
+// The W50 after a pause (Mac test 2026-12-06): "post-workout", about 5.5 s
+// in which a start is answered "success" and ignored, then "manual mode".
+// No start goes before that; modes and resume are offered again after it.
+void test_no_start_while_the_treadmill_is_not_ready() {
+    using ftms::TreadmillEvent;
+    Controller c = walking(4.7f, 11.0f);
+    c.pause(1000);
+    TEST_ASSERT_FALSE(c.readyForStart(1000));
+    sendOk(c, 1000);
+    TEST_ASSERT_FALSE(c.paused());  // still slowing down
+    c.treadmillEvent(TreadmillEvent::WorkoutOver, 1400);
+    c.belt(0.0f, 0.0f, false);
+    TEST_ASSERT_TRUE(c.paused());  // before the treadmill says so (6 s later on the W50)
+    c.resume();  // the screen offers no resume yet; held all the same
+    TEST_ASSERT_FALSE(c.next(2000).has_value());
+    TEST_ASSERT_FALSE(c.next(6000).has_value());
+    TEST_ASSERT_TRUE(c.starting());
+    c.treadmillEvent(TreadmillEvent::Ready, 6800);
+    TEST_ASSERT_TRUE(c.readyForStart(6800));
+    assertBytes({0x07}, c.next(6800));
+}
+
+// After a stop the W50 says nothing when it is ready: kNotReadyMs from the
+// last "post-workout" (or from the tap on stop).
+void test_after_a_stop_no_start_for_a_while() {
+    using ftms::TreadmillEvent;
+    Controller c = walking(4.7f, 12.0f);
+    c.stop(1000);
+    sendOk(c, 1000);
+    c.treadmillEvent(TreadmillEvent::WorkoutOver, 1400);
+    c.belt(0.0f, 0.0f, false);
+    TEST_ASSERT_FALSE(c.paused());
+    TEST_ASSERT_FALSE(c.readyForStart(1400 + Controller::kNotReadyMs - 1));
+    TEST_ASSERT_TRUE(c.readyForStart(1400 + Controller::kNotReadyMs));
+    c.mode(3.7f, 1.0f);
+    assertBytes({0x07}, c.next(1400 + Controller::kNotReadyMs));
+}
+
+// A start held back longer than kStartRetryMs after the tap is given up: the
+// belt never sets off long after the tap.
+void test_a_held_start_is_given_up() {
+    using ftms::TreadmillEvent;
+    Controller c = walking(3.7f, 1.0f);
+    c.pause(1000);
+    sendOk(c, 1000);
+    c.belt(0.0f, 0.0f, true);
+    c.resume();
+    TEST_ASSERT_FALSE(c.next(1100).has_value());  // the tap counts from here
+    c.treadmillEvent(TreadmillEvent::WorkoutOver, 6000);  // not ready again
+    TEST_ASSERT_FALSE(c.next(1100 + Controller::kStartRetryMs).has_value());
+    TEST_ASSERT_FALSE(c.busy());
+    TEST_ASSERT_FALSE(c.next(20000).has_value());
+}
+
+// A treadmill that reports its state shows a start it took within a second
+// ("pre-workout", "started"); one answered without that was ignored and goes
+// again, while the tap is recent.
+void test_an_ignored_start_is_sent_again() {
+    using ftms::TreadmillEvent;
+    Controller c = w50();
+    c.treadmillEvent(TreadmillEvent::Ready, 0);  // it reports its state
+    c.mode(3.7f, 1.0f);
+    sendOk(c, 100);                    // control
+    assertBytes({0x07}, c.next(200));  // the tap counts from here
+    c.answer(ok(ftms::kStart), 300);
+    TEST_ASSERT_FALSE(c.next(300 + Controller::kStartTakenMs - 1).has_value());
+    assertBytes({0x07}, c.next(300 + Controller::kStartTakenMs));  // no sign: again
+    c.answer(ok(ftms::kStart), 2400);
+    c.treadmillEvent(TreadmillEvent::StartTaken, 2800);
+    TEST_ASSERT_FALSE(c.next(5000).has_value());  // taken: the countdown runs
+    c.belt(1.0f, 0.0f, false);
+    assertBytes({0x02, 0x72, 0x01}, c.next(5600));  // 3.70
+}
+
+void test_an_ignored_start_is_given_up_after_kStartRetryMs() {
+    using ftms::TreadmillEvent;
+    Controller c = w50();
+    c.treadmillEvent(TreadmillEvent::Ready, 0);
+    c.mode(3.7f, 1.0f);
+    sendOk(c, 100);  // control
+    uint32_t now = 200;
+    int starts = 0;
+    while (now < 200 + Controller::kStartRetryMs + 5000) {
+        const auto cmd = c.next(now);
+        if (cmd) {
+            TEST_ASSERT_EQUAL_UINT8(ftms::kStart, cmd->op());
+            ++starts;
+            c.answer(ok(ftms::kStart), now);
+        }
+        now += 100;
+    }
+    TEST_ASSERT_EQUAL(5, starts);  // at 0, 2, 4, 6 and 8 s after the tap
+    TEST_ASSERT_FALSE(c.busy());
+}
+
+// "Started" may come in before the answer to the start is handled.
+void test_a_sign_before_the_answer_counts() {
+    using ftms::TreadmillEvent;
+    Controller c = w50();
+    c.treadmillEvent(TreadmillEvent::Ready, 0);
+    c.mode(3.7f, 1.0f);
+    sendOk(c, 100);
+    assertBytes({0x07}, c.next(200));
+    c.treadmillEvent(TreadmillEvent::StartTaken, 300);
+    c.answer(ok(ftms::kStart), 300);
+    TEST_ASSERT_FALSE(c.next(300 + Controller::kStartTakenMs).has_value());
+}
+
+void test_treadmill_events_from_the_w50() {
+    const uint8_t post[] = {0x01, 0x0f}, manual[] = {0x01, 0x0d}, pre[] = {0x01, 0x0e}, idle[] = {0x01, 0x01};
+    TEST_ASSERT_TRUE(ftms::trainingEvent(post, 2) == ftms::TreadmillEvent::WorkoutOver);
+    TEST_ASSERT_TRUE(ftms::trainingEvent(manual, 2) == ftms::TreadmillEvent::Ready);
+    TEST_ASSERT_TRUE(ftms::trainingEvent(pre, 2) == ftms::TreadmillEvent::StartTaken);
+    TEST_ASSERT_FALSE(ftms::trainingEvent(idle, 2).has_value());
+    const uint8_t started[] = {0x04}, paused[] = {0x02, 0x02}, speed[] = {0x05, 0xd6, 0x01};
+    TEST_ASSERT_TRUE(ftms::statusEvent(started, 1) == ftms::TreadmillEvent::StartTaken);
+    TEST_ASSERT_FALSE(ftms::statusEvent(paused, 2).has_value());
+    TEST_ASSERT_FALSE(ftms::statusEvent(speed, 3).has_value());
+}
+
 // For the log, from the Mac's recording of the W50.
 void test_status_descriptions() {
     char buf[40];
@@ -492,6 +613,13 @@ int main(int, char**) {
     RUN_TEST(test_disconnect_forgets_everything);
     RUN_TEST(test_only_offered_targets_are_set);
     RUN_TEST(test_answers_to_something_else_are_ignored);
+    RUN_TEST(test_no_start_while_the_treadmill_is_not_ready);
+    RUN_TEST(test_after_a_stop_no_start_for_a_while);
+    RUN_TEST(test_a_held_start_is_given_up);
+    RUN_TEST(test_an_ignored_start_is_sent_again);
+    RUN_TEST(test_an_ignored_start_is_given_up_after_kStartRetryMs);
+    RUN_TEST(test_a_sign_before_the_answer_counts);
+    RUN_TEST(test_treadmill_events_from_the_w50);
     RUN_TEST(test_status_descriptions);
     return UNITY_END();
 }

@@ -78,6 +78,20 @@ const char* describe(const Command& c, char* buf, size_t size);
 // "success", "not permitted"...
 const char* resultName(uint8_t result);
 
+// What the treadmill reports that tells whether it takes a start. The Merach
+// W50 (measured 2026-12-06): after a pause or a stop ("post-workout") it
+// ignores a start for about 5-6 s, answering it "success" all the same; after
+// a pause, "manual mode" says it is ready again (after a stop nothing does);
+// "started" or "pre-workout" right after a start says it took it.
+enum class TreadmillEvent : uint8_t {
+    WorkoutOver,  // Training Status "post-workout": paused or stopped
+    Ready,        // Training Status "manual mode"
+    StartTaken,   // Training Status "pre-workout", or Machine Status "started or resumed"
+};
+// From a Training Status (0x2AD3) or Fitness Machine Status (0x2ADA) payload.
+std::optional<TreadmillEvent> trainingEvent(const uint8_t* data, size_t len);
+std::optional<TreadmillEvent> statusEvent(const uint8_t* data, size_t len);
+
 class Controller {
    public:
     // A command without an answer this long counts as failed.
@@ -96,6 +110,15 @@ class Controller {
     // Failures in a row (no answer, refused) after which every request is
     // dropped. Granting control again does not end a run of failures.
     static constexpr int kMaxFailures = 3;
+    // After a pause or stop no start goes for this long, unless the treadmill
+    // says it is ready sooner (the W50 takes none for about 5-6 s).
+    static constexpr uint32_t kNotReadyMs = 7000;
+    // With a treadmill that reports its state: a start it answered but showed
+    // no sign of taking this long after is sent again, while the tap that
+    // asked for it is at most kStartRetryMs old; a start held back while the
+    // treadmill is not ready waits as long.
+    static constexpr uint32_t kStartTakenMs = 2000;
+    static constexpr uint32_t kStartRetryMs = 10000;
 
     // For a treadmill that does not tell its ranges.
     static constexpr Range kDefaultSpeed{100, 2000, 10};
@@ -116,7 +139,13 @@ class Controller {
     // The treadmill's latest values; `paused` from its status reports.
     void belt(float speedKmh, float inclinePct, bool paused);
     bool moving() const { return speed_ > 0; }
-    bool paused() const { return paused_ && !moving(); }
+    // Paused: reported by the treadmill, or a pause from here it took.
+    bool paused() const { return (paused_ || pauseAnswered_) && !moving(); }
+    // The treadmill reported something (see TreadmillEvent).
+    void treadmillEvent(TreadmillEvent e, uint32_t nowMs);
+    // It takes a start now: not in the while after a pause or stop. Modes,
+    // steps and resume are offered only then.
+    bool readyForStart(uint32_t nowMs) const;
     // A start is asked for, or answered and the belt not moving yet (the
     // treadmill counts down first).
     bool starting() const { return wantStart_ || startedMs_.has_value(); }
@@ -183,6 +212,13 @@ class Controller {
     std::optional<int> wantSpeed_;
     std::optional<int> wantIncline_;
     std::optional<uint32_t> startedMs_;  // a start was answered; the belt is due to move
+    bool startTaken_ = false;            // ...and the treadmill showed it took it
+    std::optional<uint32_t> startAskedMs_;  // the tap that asked for the start under way
+    bool pauseAnswered_ = false;
+    // Since a pause or stop, until the treadmill is ready again or kNotReadyMs.
+    std::optional<uint32_t> notReadySince_;
+    // The treadmill reports its state (Training Status, Machine Status).
+    bool eventsSeen_ = false;
 
     std::optional<InFlight> inFlight_;
     // The targets answered last, and whether the treadmill has got there.

@@ -118,19 +118,21 @@ int main(int argc, char** argv) {
         dash.showPage(screen::Dashboard::Page::Main);
     }
     // The remote drawer, open over a walk: walking in the last mode, paused,
-    // the belt standing, the treadmill out of reach.
+    // paused a moment ago (the treadmill takes nothing yet), the belt
+    // standing, the treadmill out of reach.
     const screen::Settings settings = screenSettings();
-    const char* remoteNames[] = {"walking", "paused", "standing", "no_treadmill"};
-    for (int i = 0; i < 4; ++i) {
+    const char* remoteNames[] = {"walking", "paused", "just_paused", "standing", "no_treadmill"};
+    for (int i = 0; i < 5; ++i) {
         screen::Model m = screen::demo::scene(0, dailyGoalSeconds(), settings.zones);
         m.canControl = m.canSetSpeed = m.canSetIncline = true;
         if (!settings.modes.empty()) {
             m.speedKmh = settings.modes.back().speedKmh;
             m.inclinePct = settings.modes.back().inclinePct;
         }
-        if (i == 1 || i == 2) m.speedKmh = m.inclinePct = 0.0f;
-        m.paused = i == 1;
-        m.treadmillUp = i != 3;
+        if (i >= 1 && i <= 3) m.speedKmh = m.inclinePct = 0.0f;
+        m.paused = i == 1 || i == 2;
+        m.canStart = i != 2;
+        m.treadmillUp = i != 4;
         dash.update(m);
         dash.setRemoteOpen(true);
         lv_refr_now(disp);

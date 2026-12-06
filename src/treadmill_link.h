@@ -41,10 +41,13 @@ class TreadmillLink {
 
    private:
     static constexpr size_t kMaxAnswers = 4;
+    static constexpr size_t kMaxEvents = 8;
 
     void onNotify(const uint8_t* data, size_t len);
     void onStatus(const uint8_t* data, size_t len);
     void onControlAnswer(const uint8_t* data, size_t len);
+    void onTraining(const uint8_t* data, size_t len);
+    void addEvent(ftms::TreadmillEvent e);
     void setupControl(NimBLEClient* client);
 
     BleLink link_{"ble", 0x1826 /* Fitness Machine */, 0x2ACD /* Treadmill Data */};
@@ -54,6 +57,9 @@ class TreadmillLink {
     // The treadmill's answers to commands, from the NimBLE task to loop(); under mux_.
     std::array<ftms::ControlAnswer, kMaxAnswers> answers_{};
     size_t answerCount_ = 0;
+    // What the treadmill reported about its state, the same way; under mux_.
+    std::array<ftms::TreadmillEvent, kMaxEvents> events_{};
+    size_t eventCount_ = 0;
 
     // loop() only
     ftms::Controller control_;

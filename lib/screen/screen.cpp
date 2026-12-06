@@ -1823,17 +1823,19 @@ void Dashboard::updateRemote(const Model& m) {
     const bool control = m.treadmillUp && m.canControl;
     const bool moving = control && m.speedKmh > 0.0f;
     const bool paused = control && m.paused && !moving;
+    // Right after a pause or stop the treadmill ignores what it is sent.
+    const bool ready = control && m.canStart;
 
     for (int i = 0; i < kMaxModes && i < static_cast<int>(s_.modes.size()); ++i) {
         const WalkMode& mode = s_.modes[i];
         const bool on = moving && std::fabs(m.speedKmh - mode.speedKmh) < kModeSpeedSlack &&
                         std::fabs(m.inclinePct - mode.inclinePct) < kModeInclineSlack;
-        styleButton(buttons_[i], control && (m.canSetSpeed || m.canSetIncline), on ? kLookModeOn : kLookKey);
+        styleButton(buttons_[i], ready && (m.canSetSpeed || m.canSetIncline), on ? kLookModeOn : kLookKey);
     }
-    styleButton(buttons_[kSpeedUp], moving && m.canSetSpeed, kLookKey);
-    styleButton(buttons_[kSpeedDown], moving && m.canSetSpeed, kLookKey);
-    styleButton(buttons_[kInclineUp], moving && m.canSetIncline, kLookKey);
-    styleButton(buttons_[kInclineDown], moving && m.canSetIncline, kLookKey);
+    styleButton(buttons_[kSpeedUp], ready && moving && m.canSetSpeed, kLookKey);
+    styleButton(buttons_[kSpeedDown], ready && moving && m.canSetSpeed, kLookKey);
+    styleButton(buttons_[kInclineUp], ready && moving && m.canSetIncline, kLookKey);
+    styleButton(buttons_[kInclineDown], ready && moving && m.canSetIncline, kLookKey);
 
     // Paused, pause turns into resume.
     RemoteButton& p = buttons_[kPauseKey];
@@ -1845,7 +1847,7 @@ void Dashboard::updateRemote(const Model& m) {
         layoutIconAndText(p);
         lv_obj_invalidate(p.iconBox);
     }
-    styleButton(p, paused || moving, paused ? kLookResume : kLookKey);
+    styleButton(p, ready && (paused || moving), paused ? kLookResume : kLookKey);
     styleButton(buttons_[kStopKey], paused || moving || (control && m.starting), kLookStop);
 
     setBg(speedMark_, m.treadmillUp ? kSpeed : kOff, LV_OPA_COVER);

@@ -133,6 +133,25 @@ const char* resultName(uint8_t result) {
     }
 }
 
+std::optional<TreadmillEvent> trainingEvent(const uint8_t* data, size_t len) {
+    if (data == nullptr || len < 2) return std::nullopt;
+    switch (data[1]) {
+        case 0x0F:
+            return TreadmillEvent::WorkoutOver;
+        case 0x0D:
+            return TreadmillEvent::Ready;
+        case 0x0E:
+            return TreadmillEvent::StartTaken;
+        default:
+            return std::nullopt;
+    }
+}
+
+std::optional<TreadmillEvent> statusEvent(const uint8_t* data, size_t len) {
+    if (data == nullptr || len < 1 || data[0] != 0x04) return std::nullopt;
+    return TreadmillEvent::StartTaken;
+}
+
 // ---------------------------------------------------------------- Controller
 
 void Controller::connected(const Features& f, const std::optional<Range>& speed,
@@ -152,14 +171,39 @@ void Controller::disconnected() {
     wantSpeed_.reset();
     wantIncline_.reset();
     startedMs_.reset();
+    startTaken_ = false;
+    startAskedMs_.reset();
+    pauseAnswered_ = false;
+    notReadySince_.reset();
     inFlight_.reset();
     sentSpeed_.reset();
     sentIncline_.reset();
 }
 
+void Controller::treadmillEvent(TreadmillEvent e, uint32_t nowMs) {
+    eventsSeen_ = true;
+    switch (e) {
+        case TreadmillEvent::WorkoutOver:
+            notReadySince_ = nowMs;
+            break;
+        case TreadmillEvent::Ready:
+            notReadySince_.reset();
+            break;
+        case TreadmillEvent::StartTaken:
+            if (startedMs_ || (inFlight_ && inFlight_->op == kStart)) startTaken_ = true;
+            break;
+    }
+}
+
+bool Controller::readyForStart(uint32_t nowMs) const {
+    return !notReadySince_ || nowMs - *notReadySince_ >= kNotReadyMs;
+}
+
 void Controller::belt(float speedKmh, float inclinePct, bool paused) {
     const bool wasMoving = moving();
     const bool pauseReported = paused && !paused_;
+    // Reported paused, then no longer (stopped: the W50 ends a pause after 2 min).
+    if (paused_ && !paused) pauseAnswered_ = false;
     speed_ = static_cast<int>(std::lround(speedKmh * 100.0f));
     incline_ = static_cast<int>(std::lround(inclinePct * 10.0f));
     paused_ = paused;
@@ -169,7 +213,11 @@ void Controller::belt(float speedKmh, float inclinePct, bool paused) {
     if (pauseReported) holdLast_ = true;
     if (!moving()) return;
     startedMs_.reset();
-    if (!wasMoving) holdLast_ = false;  // moving again
+    startAskedMs_.reset();
+    if (!wasMoving) {  // moving again
+        holdLast_ = false;
+        pauseAnswered_ = false;
+    }
     if (!holdLast_) {
         lastSpeed_ = speed_;
         lastIncline_ = incline_;
@@ -203,6 +251,7 @@ void Controller::pause(uint32_t nowMs) {
     dropMotion();
     wantStop_ = false;
     wantPause_ = true;
+    notReadySince_ = nowMs;
 }
 
 void Controller::resume() {
@@ -219,6 +268,8 @@ void Controller::stop(uint32_t nowMs) {
     dropMotion();
     wantPause_ = false;
     wantStop_ = true;
+    pauseAnswered_ = false;
+    notReadySince_ = nowMs;
 }
 
 std::optional<Command> Controller::next(uint32_t nowMs) {
@@ -230,6 +281,18 @@ std::optional<Command> Controller::next(uint32_t nowMs) {
     }
     // A start answered long ago that never moved the belt is over.
     if (startedMs_ && !moving() && nowMs - *startedMs_ >= kStartTimeoutMs) startedMs_.reset();
+    // Answered with no sign of being taken (the W50 does that while not ready):
+    // sent again while the tap is recent, else given up.
+    if (startedMs_ && !moving() && eventsSeen_ && !startTaken_ && nowMs - *startedMs_ >= kStartTakenMs) {
+        startedMs_.reset();
+        if (startAskedMs_ && nowMs - *startAskedMs_ < kStartRetryMs) {
+            wantStart_ = true;
+        } else {
+            dropMotion();
+        }
+    }
+    if (!wantStart_ && !startedMs_) startAskedMs_.reset();
+    if (wantStart_ && !startAskedMs_) startAskedMs_ = nowMs;
     // Speed and incline need the belt moving. They wait while a start is on
     // its way; with the belt standing for any other reason they are dropped.
     if ((wantSpeed_ || wantIncline_) && !moving()) {
@@ -244,7 +307,15 @@ std::optional<Command> Controller::next(uint32_t nowMs) {
     if (!hasControl_) return send(ftms::requestControl(), 0, nowMs);
     if (wantStop_) return send(ftms::stop(), kStopParam, nowMs);
     if (wantPause_) return send(ftms::pause(), kPauseParam, nowMs);
-    if (wantStart_) return send(ftms::start(), 0, nowMs);
+    if (wantStart_) {
+        if (readyForStart(nowMs)) {
+            startTaken_ = false;
+            return send(ftms::start(), 0, nowMs);
+        }
+        // Not ready yet: held while the tap is recent.
+        if (nowMs - *startAskedMs_ >= kStartRetryMs) dropMotion();
+        return std::nullopt;
+    }
     if (!moving()) return std::nullopt;
     // One target at a time: the other kind waits until the treadmill shows the
     // last one (a new target of the same kind replaces it at once).
@@ -273,6 +344,7 @@ void Controller::answer(const ControlAnswer& a, uint32_t nowMs) {
                 break;
             case kStopOrPause:
                 (f.value == kPauseParam ? wantPause_ : wantStop_) = false;
+                pauseAnswered_ = f.value == kPauseParam;
                 startedMs_.reset();
                 break;
             case kStart:
@@ -370,6 +442,7 @@ void Controller::dropMotion() {
     wantSpeed_.reset();
     wantIncline_.reset();
     startedMs_.reset();
+    startAskedMs_.reset();
 }
 
 void Controller::fail() {
