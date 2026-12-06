@@ -65,6 +65,12 @@ struct WalkMode {
 };
 constexpr WalkMode kWalkModes[] = {{3.5f, 1.0f}, {4.5f, 8.0f}};
 
+// The remote was tested on the Merach W50 only (it advertises as MRK-T25-...):
+// there it is on by itself. Another treadmill gets it only with this set to
+// true: the remote uses the standard Bluetooth commands (FTMS), so it may well
+// work, but that treadmill's own quirks are unknown. Off, the remote is all dark.
+constexpr bool kRemoteOnOtherTreadmills = false;
+
 // ---------------------------------------------------------------- checks
 
 constexpr bool zoneBordersAscend() {

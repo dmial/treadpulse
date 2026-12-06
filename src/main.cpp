@@ -556,7 +556,7 @@ void setup() {
     netSession(kBootUploadBudgetMs, "boot");
     dayLog.prune(nowEpoch());
 
-    treadmill.begin();
+    treadmill.begin(userconfig::kRemoteOnOtherTreadmills);
     heartRate.begin();
     logMemory();
     nextTickMs = millis();

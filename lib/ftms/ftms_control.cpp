@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace ftms {
 
@@ -152,6 +153,11 @@ std::optional<TreadmillEvent> statusEvent(const uint8_t* data, size_t len) {
     return TreadmillEvent::StartTaken;
 }
 
+bool remoteTestedOn(const char* deviceName) {
+    static constexpr char kMerachW50[] = "MRK-T25-";
+    return deviceName != nullptr && std::strncmp(deviceName, kMerachW50, sizeof(kMerachW50) - 1) == 0;
+}
+
 // ---------------------------------------------------------------- Controller
 
 void Controller::connected(const Features& f, const std::optional<Range>& speed,
@@ -181,7 +187,6 @@ void Controller::disconnected() {
 }
 
 void Controller::treadmillEvent(TreadmillEvent e, uint32_t nowMs) {
-    eventsSeen_ = true;
     switch (e) {
         case TreadmillEvent::WorkoutOver:
             notReadySince_ = nowMs;
@@ -190,7 +195,10 @@ void Controller::treadmillEvent(TreadmillEvent e, uint32_t nowMs) {
             notReadySince_.reset();
             break;
         case TreadmillEvent::StartTaken:
-            if (startedMs_ || (inFlight_ && inFlight_->op == kStart)) startTaken_ = true;
+            if (startedMs_ || (inFlight_ && inFlight_->op == kStart)) {
+                startTaken_ = true;
+                confirmsStarts_ = true;
+            }
             break;
     }
 }
@@ -283,7 +291,7 @@ std::optional<Command> Controller::next(uint32_t nowMs) {
     if (startedMs_ && !moving() && nowMs - *startedMs_ >= kStartTimeoutMs) startedMs_.reset();
     // Answered with no sign of being taken (the W50 does that while not ready):
     // sent again while the tap is recent, else given up.
-    if (startedMs_ && !moving() && eventsSeen_ && !startTaken_ && nowMs - *startedMs_ >= kStartTakenMs) {
+    if (startedMs_ && !moving() && confirmsStarts_ && !startTaken_ && nowMs - *startedMs_ >= kStartTakenMs) {
         startedMs_.reset();
         if (startAskedMs_ && nowMs - *startAskedMs_ < kStartRetryMs) {
             wantStart_ = true;

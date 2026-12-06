@@ -18,7 +18,8 @@ NimBLEAttValue readValue(NimBLERemoteService* service, uint16_t uuid) {
 
 }  // namespace
 
-void TreadmillLink::begin() {
+void TreadmillLink::begin(bool remoteOnOtherTreadmills) {
+    remoteOnOther_ = remoteOnOtherTreadmills;
     link_.listenAlso(0x2ADA /* Fitness Machine Status */,
                      [this](const uint8_t* data, size_t len) { onStatus(data, len); });
     // What the treadmill is doing (pre-workout, manual mode...): tells when it
@@ -94,6 +95,12 @@ void TreadmillLink::setupControl(NimBLEClient* client) {
     shared_.paused = false;  // the treadmill reports its state anew on subscribe
     portEXIT_CRITICAL(&mux_);
 
+    const bool tested = ftms::remoteTestedOn(link_.deviceName().c_str());
+    if (!tested && !remoteOnOther_) {
+        boardlog::println("[ble] remote off: tested on the Merach W50 only (kRemoteOnOtherTreadmills)");
+        return;
+    }
+
     NimBLERemoteService* service = client->getService(NimBLEUUID(kFitnessMachine));
     NimBLERemoteCharacteristic* cp = service ? service->getCharacteristic(NimBLEUUID(kControlPoint)) : nullptr;
     const bool subscribed =
@@ -112,6 +119,7 @@ void TreadmillLink::setupControl(NimBLEClient* client) {
     const ftms::Features features = ftms::parseFeatures(feature.data(), feature.size()).value_or(ftms::Features{});
     control_.connected(features, ftms::parseSpeedRange(speed.data(), speed.size()),
                        ftms::parseInclineRange(incline.data(), incline.size()));
+    if (tested) control_.confirmsStarts();
     controlPoint_ = cp;
 
     const ftms::Range& s = control_.speedRange();

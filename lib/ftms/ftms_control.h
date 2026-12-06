@@ -92,6 +92,10 @@ enum class TreadmillEvent : uint8_t {
 std::optional<TreadmillEvent> trainingEvent(const uint8_t* data, size_t len);
 std::optional<TreadmillEvent> statusEvent(const uint8_t* data, size_t len);
 
+// The remote was tested on this treadmill, told by its Bluetooth name: the
+// Merach W50 ("MRK-T25-..."). It also confirms every start it takes.
+bool remoteTestedOn(const char* deviceName);
+
 class Controller {
    public:
     // A command without an answer this long counts as failed.
@@ -113,9 +117,9 @@ class Controller {
     // After a pause or stop no start goes for this long, unless the treadmill
     // says it is ready sooner (the W50 takes none for about 5-6 s).
     static constexpr uint32_t kNotReadyMs = 7000;
-    // With a treadmill that reports its state: a start it answered but showed
-    // no sign of taking this long after is sent again, while the tap that
-    // asked for it is at most kStartRetryMs old; a start held back while the
+    // With a treadmill that confirms the starts it takes: a start it answered
+    // but did not confirm this long after is sent again, while the tap that
+    // asked for it is at most kStartRetryMs old. A start held back while the
     // treadmill is not ready waits as long.
     static constexpr uint32_t kStartTakenMs = 2000;
     static constexpr uint32_t kStartRetryMs = 10000;
@@ -143,6 +147,10 @@ class Controller {
     bool paused() const { return (paused_ || pauseAnswered_) && !moving(); }
     // The treadmill reported something (see TreadmillEvent).
     void treadmillEvent(TreadmillEvent e, uint32_t nowMs);
+    // The treadmill is known to confirm every start it takes (the W50): an
+    // unconfirmed start is sent again from the first one. Otherwise that
+    // begins once it has confirmed one.
+    void confirmsStarts() { confirmsStarts_ = true; }
     // It takes a start now: not in the while after a pause or stop. Modes,
     // steps and resume are offered only then.
     bool readyForStart(uint32_t nowMs) const;
@@ -217,8 +225,8 @@ class Controller {
     bool pauseAnswered_ = false;
     // Since a pause or stop, until the treadmill is ready again or kNotReadyMs.
     std::optional<uint32_t> notReadySince_;
-    // The treadmill reports its state (Training Status, Machine Status).
-    bool eventsSeen_ = false;
+    // The treadmill confirms the starts it takes; kept over reconnects.
+    bool confirmsStarts_ = false;
 
     std::optional<InFlight> inFlight_;
     // The targets answered last, and whether the treadmill has got there.

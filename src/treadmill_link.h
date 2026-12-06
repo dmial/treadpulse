@@ -29,8 +29,9 @@ class TreadmillLink {
     };
 
     // Connects to the first one found. Scanning and reconnects run from
-    // BleLink::loopAll().
-    void begin();
+    // BleLink::loopAll(). The remote drives a treadmill it was tested on (see
+    // ftms::remoteTestedOn) and, with `remoteOnOtherTreadmills`, any other one.
+    void begin(bool remoteOnOtherTreadmills);
     Snapshot snapshot();
 
     // Call often from loop(): passes the treadmill's answers to the controller
@@ -64,4 +65,5 @@ class TreadmillLink {
     // loop() only
     ftms::Controller control_;
     NimBLERemoteCharacteristic* controlPoint_ = nullptr;  // null: no commands
+    bool remoteOnOther_ = false;
 };

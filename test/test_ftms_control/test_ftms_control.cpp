@@ -503,13 +503,13 @@ void test_a_held_start_is_given_up() {
     TEST_ASSERT_FALSE(c.next(20000).has_value());
 }
 
-// A treadmill that reports its state shows a start it took within a second
-// ("pre-workout", "started"); one answered without that was ignored and goes
-// again, while the tap is recent.
+// The W50 confirms a start it took within a second ("pre-workout",
+// "started"); one answered without that was ignored and goes again, while
+// the tap is recent.
 void test_an_ignored_start_is_sent_again() {
     using ftms::TreadmillEvent;
     Controller c = w50();
-    c.treadmillEvent(TreadmillEvent::Ready, 0);  // it reports its state
+    c.confirmsStarts();
     c.mode(3.7f, 1.0f);
     sendOk(c, 100);                    // control
     assertBytes({0x07}, c.next(200));  // the tap counts from here
@@ -524,9 +524,8 @@ void test_an_ignored_start_is_sent_again() {
 }
 
 void test_an_ignored_start_is_given_up_after_kStartRetryMs() {
-    using ftms::TreadmillEvent;
     Controller c = w50();
-    c.treadmillEvent(TreadmillEvent::Ready, 0);
+    c.confirmsStarts();
     c.mode(3.7f, 1.0f);
     sendOk(c, 100);  // control
     uint32_t now = 200;
@@ -548,13 +547,47 @@ void test_an_ignored_start_is_given_up_after_kStartRetryMs() {
 void test_a_sign_before_the_answer_counts() {
     using ftms::TreadmillEvent;
     Controller c = w50();
-    c.treadmillEvent(TreadmillEvent::Ready, 0);
+    c.confirmsStarts();
     c.mode(3.7f, 1.0f);
     sendOk(c, 100);
     assertBytes({0x07}, c.next(200));
     c.treadmillEvent(TreadmillEvent::StartTaken, 300);
     c.answer(ok(ftms::kStart), 300);
     TEST_ASSERT_FALSE(c.next(300 + Controller::kStartTakenMs).has_value());
+}
+
+// A treadmill not known to confirm starts: none is sent twice (a second one
+// might restart its countdown) until it has confirmed one.
+void test_no_second_start_before_one_was_confirmed() {
+    using ftms::TreadmillEvent;
+    Controller c;
+    c.connected(ftms::Features{true, true}, std::nullopt, std::nullopt);
+    c.treadmillEvent(TreadmillEvent::Ready, 0);  // reports its state, but no start yet
+    c.mode(3.7f, 1.0f);
+    sendOk(c, 100);                    // control
+    assertBytes({0x07}, c.next(200));
+    c.answer(ok(ftms::kStart), 300);
+    TEST_ASSERT_FALSE(c.next(300 + Controller::kStartTakenMs).has_value());
+    TEST_ASSERT_FALSE(c.next(300 + Controller::kStartTimeoutMs).has_value());  // given up
+    // A start it confirms: from then on an unconfirmed one goes again.
+    c.mode(3.7f, 1.0f);
+    assertBytes({0x07}, c.next(7000));
+    c.treadmillEvent(TreadmillEvent::StartTaken, 7200);
+    c.answer(ok(ftms::kStart), 7200);
+    c.belt(1.0f, 0.0f, false);
+    c.belt(0.0f, 0.0f, false);  // stood again
+    c.mode(3.7f, 1.0f);
+    assertBytes({0x07}, c.next(20000));
+    c.answer(ok(ftms::kStart), 20000);
+    assertBytes({0x07}, c.next(20000 + Controller::kStartTakenMs));
+}
+
+void test_remote_tested_on_the_w50_only() {
+    TEST_ASSERT_TRUE(ftms::remoteTestedOn("MRK-T25-0594"));
+    TEST_ASSERT_FALSE(ftms::remoteTestedOn("MRK-T2"));
+    TEST_ASSERT_FALSE(ftms::remoteTestedOn("WalkingPad"));
+    TEST_ASSERT_FALSE(ftms::remoteTestedOn(""));
+    TEST_ASSERT_FALSE(ftms::remoteTestedOn(nullptr));
 }
 
 void test_treadmill_events_from_the_w50() {
@@ -619,6 +652,8 @@ int main(int, char**) {
     RUN_TEST(test_an_ignored_start_is_sent_again);
     RUN_TEST(test_an_ignored_start_is_given_up_after_kStartRetryMs);
     RUN_TEST(test_a_sign_before_the_answer_counts);
+    RUN_TEST(test_no_second_start_before_one_was_confirmed);
+    RUN_TEST(test_remote_tested_on_the_w50_only);
     RUN_TEST(test_treadmill_events_from_the_w50);
     RUN_TEST(test_status_descriptions);
     return UNITY_END();
