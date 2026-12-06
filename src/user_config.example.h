@@ -55,6 +55,16 @@ constexpr int kDayResetHour = 0;
 constexpr int kDayStripStartHour = 6;
 constexpr int kDayStripEndHour = 21;
 
+// Walking modes for the remote on the screen (a tap on speed or incline opens
+// it): one tap starts the belt in a mode, or switches to it while walking.
+// Speed in km/h, incline in %; the treadmill's own limits apply. The remote has
+// room for two.
+struct WalkMode {
+    float speedKmh;
+    float inclinePct;
+};
+constexpr WalkMode kWalkModes[] = {{3.5f, 1.0f}, {4.5f, 8.0f}};
+
 // ---------------------------------------------------------------- checks
 
 constexpr bool zoneBordersAscend() {
@@ -70,6 +80,7 @@ static_assert(kPulseLevelMinutes > 0, "the pulse level needs at least a minute")
 static_assert(kStepsPerMinuteBase + kStepsPerMinutePerKmh * 3.0f > 0.0f,
               "the step formula must give steps at walking speed");
 static_assert(kDayResetHour >= 0 && kDayResetHour <= 23, "reset hour is 0..23");
+static_assert(sizeof(kWalkModes) / sizeof(kWalkModes[0]) <= 2, "the remote has room for two modes");
 static_assert(kDayStripStartHour >= 0 && kDayStripStartHour < kDayStripEndHour &&
                   kDayStripEndHour <= 24,
               "day strip hours are 0..24, start before end");

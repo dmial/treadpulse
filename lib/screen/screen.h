@@ -12,6 +12,13 @@
 // minutes too. Past the goal the ring holds the whole day, and each lap over
 // the goal is a thin white arc inside it, the next one further in.
 //
+// A tap on speed or incline opens the treadmill's remote: a drawer over the
+// ring and the chart with the walking modes, speed and incline up and down,
+// pause and stop. The top row and the day strip stay in view. It closes by
+// another tap there, a swipe down, a mode, resume or stop, or by itself a few
+// seconds after the last tap. The dashboard itself sends nothing: a tap on it
+// only opens the drawer, and a swipe never presses a button.
+//
 // A second page, reached by a sideways swipe, shows the two weeks before today:
 // each day's walking split by pulse zone, and totals over them. Today is on the
 // ring. The dashboard comes back by itself when the belt starts moving.
@@ -53,6 +60,22 @@ enum class NetProblem { None, NoWifi, UploadFailed };
 // "1 walk", "3 walks".
 std::string walkCount(int n);
 
+// A walking mode on the remote: one tap starts the belt in it, or switches to
+// it while walking.
+struct WalkMode {
+    float speedKmh = 0.0f;
+    float inclinePct = 0.0f;
+};
+// The remote has room for this many modes.
+constexpr int kMaxModes = 2;
+
+// A tap on the remote, for the treadmill.
+struct RemoteTap {
+    enum class Key { Mode, SpeedUp, SpeedDown, InclineUp, InclineDown, Pause, Resume, Stop };
+    Key key = Key::Mode;
+    int mode = 0;  // Key::Mode: which of Settings::modes
+};
+
 struct Model {
     // Status line
     Upload upload = Upload::Done;
@@ -77,6 +100,14 @@ struct Model {
     // it); otherwise the walk shown is the last one, finished.
     bool walking = false;
     bool beltMoving = false;   // the belt moves: the dashboard comes back from the statistics
+    // The remote: the treadmill takes commands, which targets it accepts,
+    // whether it is paused (pause turns into resume) and whether a start is on
+    // its way (stop can cancel the countdown).
+    bool canControl = false;
+    bool canSetSpeed = false;
+    bool canSetIncline = false;
+    bool paused = false;
+    bool starting = false;
 
     // From the chest strap; "---" and gray while there is no fresh pulse
     bool pulseUp = false;
@@ -105,6 +136,7 @@ struct Settings {
     uint32_t levelWindowS = 300;  // the pulse corridor covers the walk's last minutes
     int stripStartHour = 6;
     int stripEndHour = 21;
+    std::vector<WalkMode> modes;  // the remote's, up to kMaxModes
 };
 
 class Dashboard {
@@ -130,6 +162,12 @@ class Dashboard {
     // The page update() shows; a sideways swipe switches it.
     void showPage(Page p);
     Page page() const { return page_; }
+
+    // The remote's taps; the screen itself sends nothing to the treadmill.
+    void onRemote(std::function<void(const RemoteTap&)> cb) { onRemote_ = std::move(cb); }
+    // Opens or closes the remote drawer (a tap on speed or incline does it too).
+    void setRemoteOpen(bool open);
+    bool remoteOpen() const { return remoteOpen_; }
 
    private:
     // The ring's parts, as a day's bar on the statistics page: [0] walking
@@ -175,6 +213,28 @@ class Dashboard {
         float bpm = 0.0f;
         bool threshold = false;  // one of the two to watch, brighter; otherwise a zone border
     };
+    // A button of the remote drawer.
+    enum class Icon { None, Plus, Minus, Pause, Play, Stop };
+    struct RemoteButton {
+        Dashboard* self = nullptr;
+        RemoteTap tap;
+        lv_obj_t* obj = nullptr;
+        Icon icon = Icon::None;
+        lv_obj_t* iconBox = nullptr;  // drawn in onDrawIcon()
+        lv_obj_t* text = nullptr;     // "pause", "stop"
+        // A mode's speed, incline and "%"
+        lv_obj_t* speed = nullptr;
+        lv_obj_t* incline = nullptr;
+        lv_obj_t* percent = nullptr;
+        bool enabled = false;
+        int look = -1;  // the colors last set, see styleButton()
+        uint32_t ink = 0;
+    };
+    // Modes first, then speed up and down, incline up and down, pause (or
+    // resume) and stop.
+    static constexpr int kSpeedUp = kMaxModes, kSpeedDown = kMaxModes + 1, kInclineUp = kMaxModes + 2,
+                         kInclineDown = kMaxModes + 3, kPauseKey = kMaxModes + 4, kStopKey = kMaxModes + 5;
+    static constexpr int kRemoteButtons = kMaxModes + 6;
 
     void buildStatus();
     void buildRing();
@@ -182,6 +242,9 @@ class Dashboard {
     void buildChart();
     void buildDay();
     void buildStats();
+    void buildRemote();
+    void makeRemoteButton(int i, int32_t x, int32_t y, int32_t w, RemoteTap tap, Icon icon, const char* text);
+    void layoutIconAndText(RemoteButton& b);
 
     void updateStatus(const Model& m);
     void updateRing(const Model& m);
@@ -204,10 +267,18 @@ class Dashboard {
     void updateDay(const Model& m);
     void updateWalkMinutes();
     void updateStats(const Model& m);
+    void updateRemote(const Model& m);
+    void styleButton(RemoteButton& b, bool enabled, int look);
+    void keepRemoteOpen();
     void layoutStats();
     void loadPage();
 
     static void onRingTap(lv_event_t* e);
+    static void onNumbersTap(lv_event_t* e);
+    static void onRemoteButton(lv_event_t* e);
+    static void onRemoteTouch(lv_event_t* e);
+    static void onRemoteTimer(lv_timer_t* t);
+    static void onDrawIcon(lv_event_t* e);
     static void onSwipe(lv_event_t* e);
     static void onDrawStats(lv_event_t* e);
     void drawStats(lv_layer_t* layer) const;
@@ -326,6 +397,15 @@ class Dashboard {
     bool dayBuilt_ = false;
     day::Today dayData_;
     bool dayTreadmillUp_ = false;
+
+    // The remote drawer
+    lv_obj_t* remote_ = nullptr;
+    lv_obj_t* speedMark_ = nullptr;  // under speed and incline while it is open
+    lv_obj_t* inclineMark_ = nullptr;
+    std::array<RemoteButton, kRemoteButtons> buttons_{};
+    lv_timer_t* remoteTimer_ = nullptr;
+    bool remoteOpen_ = false;
+    std::function<void(const RemoteTap&)> onRemote_;
 
     bool todayInHours_ = false;
     bool hasToday_ = false;  // an update() came; until then the ring stays empty

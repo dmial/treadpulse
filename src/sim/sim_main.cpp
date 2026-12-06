@@ -117,6 +117,26 @@ int main(int argc, char** argv) {
         if (!writeBmp(dir + "/10_stats_" + std::to_string(i) + ".bmp")) return 1;
         dash.showPage(screen::Dashboard::Page::Main);
     }
+    // The remote drawer, open over a walk: walking in the last mode, paused,
+    // the belt standing, the treadmill out of reach.
+    const screen::Settings settings = screenSettings();
+    const char* remoteNames[] = {"walking", "paused", "standing", "no_treadmill"};
+    for (int i = 0; i < 4; ++i) {
+        screen::Model m = screen::demo::scene(0, dailyGoalSeconds(), settings.zones);
+        m.canControl = m.canSetSpeed = m.canSetIncline = true;
+        if (!settings.modes.empty()) {
+            m.speedKmh = settings.modes.back().speedKmh;
+            m.inclinePct = settings.modes.back().inclinePct;
+        }
+        if (i == 1 || i == 2) m.speedKmh = m.inclinePct = 0.0f;
+        m.paused = i == 1;
+        m.treadmillUp = i != 3;
+        dash.update(m);
+        dash.setRemoteOpen(true);
+        lv_refr_now(disp);
+        if (!writeBmp(dir + "/11_remote_" + remoteNames[i] + ".bmp")) return 1;
+    }
+    dash.setRemoteOpen(false);
     dash.message("Connecting to Wi-Fi…", "then uploading walks");
     lv_refr_now(disp);
     return writeBmp(dir + "/9_message.bmp") ? 0 : 1;

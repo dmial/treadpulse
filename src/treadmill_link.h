@@ -1,12 +1,17 @@
 // Bluetooth link to the treadmill: finds a device advertising the Fitness
 // Machine Service, subscribes to Treadmill Data (and, when the treadmill has
-// it, Fitness Machine Status) and reconnects on its own.
+// it, Fitness Machine Status) and reconnects on its own. When the treadmill
+// has a Fitness Machine Control Point, it also takes commands from the screen
+// (start, speed, incline, pause, stop), sent by loop().
 #pragma once
 
 #include <Arduino.h>
 
+#include <array>
+
 #include "ble_link.h"
 #include "ftms.h"
+#include "ftms_control.h"
 
 class TreadmillLink {
    public:
@@ -19,6 +24,8 @@ class TreadmillLink {
         // Stops the treadmill reported since boot (stop pressed or safety key
         // pulled); it grows by one per stop.
         uint32_t stopCount = 0;
+        // The treadmill reported a pause, and no start or stop since.
+        bool paused = false;
     };
 
     // Connects to the first one found. Scanning and reconnects run from
@@ -26,12 +33,29 @@ class TreadmillLink {
     void begin();
     Snapshot snapshot();
 
+    // Call often from loop(): passes the treadmill's answers to the controller
+    // and writes the command due, if any.
+    void loop(uint32_t nowMs);
+    // The screen's requests go here; loop() sends them. Use from loop() only.
+    ftms::Controller& control() { return control_; }
+
    private:
+    static constexpr size_t kMaxAnswers = 4;
+
     void onNotify(const uint8_t* data, size_t len);
     void onStatus(const uint8_t* data, size_t len);
+    void onControlAnswer(const uint8_t* data, size_t len);
+    void setupControl(NimBLEClient* client);
 
     BleLink link_{"ble", 0x1826 /* Fitness Machine */, 0x2ACD /* Treadmill Data */};
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
     Snapshot shared_;
     ftms::ZeroGlitchFilter glitchFilter_;  // used under mux_
+    // The treadmill's answers to commands, from the NimBLE task to loop(); under mux_.
+    std::array<ftms::ControlAnswer, kMaxAnswers> answers_{};
+    size_t answerCount_ = 0;
+
+    // loop() only
+    ftms::Controller control_;
+    NimBLERemoteCharacteristic* controlPoint_ = nullptr;  // null: no commands
 };

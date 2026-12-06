@@ -1,5 +1,7 @@
 #include "ftms.h"
 
+#include <cstdio>
+
 namespace ftms {
 
 namespace {
@@ -129,6 +131,77 @@ bool ZeroGlitchFilter::pass(const TreadmillState& state, const TreadmillData& d,
     holding_ = false;
     lastPassMs_ = nowMs;
     return true;
+}
+
+namespace {
+
+const char* hexBytes(const uint8_t* data, size_t len, char* buf, size_t size) {
+    size_t at = 0;
+    if (size > 0) buf[0] = '\0';
+    for (size_t i = 0; i < len && at + 3 < size; ++i) {
+        at += snprintf(buf + at, size - at, i == 0 ? "%02x" : " %02x", data[i]);
+    }
+    return buf;
+}
+
+}  // namespace
+
+const char* describeMachineStatus(const uint8_t* data, size_t len, char* buf, size_t size) {
+    if (data == nullptr || len < 1) {
+        snprintf(buf, size, "empty");
+        return buf;
+    }
+    const uint8_t op = data[0];
+    const int param = len >= 3 ? static_cast<int16_t>(data[1] | data[2] << 8) : 0;
+    switch (op) {
+        case 0x01:
+            snprintf(buf, size, "reset");
+            return buf;
+        case 0x02:
+            if (len >= 2 && data[1] == 0x01) {
+                snprintf(buf, size, "stopped by the user");
+                return buf;
+            }
+            if (len >= 2 && data[1] == 0x02) {
+                snprintf(buf, size, "paused by the user");
+                return buf;
+            }
+            break;
+        case 0x03:
+            snprintf(buf, size, "stopped by the safety key");
+            return buf;
+        case 0x04:
+            snprintf(buf, size, "started or resumed by the user");
+            return buf;
+        case 0x05:
+            if (len < 3) break;
+            snprintf(buf, size, "target speed %.2f km/h", static_cast<uint16_t>(param) / 100.0);
+            return buf;
+        case 0x06:
+            if (len < 3) break;
+            snprintf(buf, size, "target incline %.1f %%", param / 10.0);
+            return buf;
+        case 0xFF:
+            snprintf(buf, size, "control permission lost");
+            return buf;
+        default:
+            break;
+    }
+    return hexBytes(data, len, buf, size);
+}
+
+const char* describeTrainingStatus(const uint8_t* data, size_t len, char* buf, size_t size) {
+    static const char* const kNames[] = {
+        "other",          "idle",           "warming up",      "low intensity interval", "high intensity interval",
+        "recovery",       "isometric",      "heart rate control", "fitness test",       "speed too low",
+        "speed too high", "cool down",      "watt control",    "manual mode",            "pre-workout",
+        "post-workout",
+    };
+    if (data != nullptr && len >= 2 && data[1] < sizeof(kNames) / sizeof(kNames[0])) {
+        snprintf(buf, size, "%s", kNames[data[1]]);
+        return buf;
+    }
+    return hexBytes(data, len, buf, size);
 }
 
 std::optional<MachineEvent> parseMachineStatus(const uint8_t* data, size_t len) {

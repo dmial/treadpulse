@@ -86,4 +86,10 @@ enum class MachineEvent : uint8_t {
 // Decodes a Fitness Machine Status payload; std::nullopt when it is empty.
 std::optional<MachineEvent> parseMachineStatus(const uint8_t* data, size_t len);
 
+// For the log: a Fitness Machine Status payload ("target speed 3.70 km/h",
+// "stopped by the user") or a Training Status (0x2AD3) one ("manual mode",
+// "pre-workout"); the bytes in hex when the code is not known. `buf` gets the text.
+const char* describeMachineStatus(const uint8_t* data, size_t len, char* buf, size_t size);
+const char* describeTrainingStatus(const uint8_t* data, size_t len, char* buf, size_t size);
+
 }  // namespace ftms

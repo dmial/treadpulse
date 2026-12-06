@@ -39,6 +39,11 @@ constexpr uint32_t kLineLabel = 0x9ca3af;
 constexpr uint32_t kDayTrack = 0x151a20;
 constexpr uint32_t kDayPast = 0x232a33;
 constexpr uint32_t kUntracked = 0x2a3038;  // days before the history began
+// The remote's buttons: plain, pressed, doing nothing now; stop and resume.
+constexpr uint32_t kKey = kRingTrack, kKeyPressed = 0x2c343f, kKeyOff = kDayTrack;
+constexpr uint32_t kModeOn = kDayPast;  // the mode the belt runs in, framed in white
+constexpr uint32_t kStopBg = 0xb91c1c, kStopBgPressed = 0xdc2626;
+constexpr uint32_t kResumeBg = 0x15803d, kResumeBgPressed = 0x16a34a;
 // The pulse under zone 1 (rest): measured, but not yet a training load. A darker
 // zone 1, its own color; not gray, as gray means "no signal".
 constexpr uint32_t kRest = 0x397a84;
@@ -155,6 +160,31 @@ constexpr int32_t kDayNumberBaseline = kBarsBase + 26, kWeekdayBaseline = kBarsB
 constexpr int32_t kDividerTop = 150, kDividerBottom = kBarsBase + 52;
 // Room over the longest day; the goal line keeps its place until a day goes higher.
 constexpr uint32_t kBarsMinScaleS = 160 * 60, kBarsHeadroomS = 20 * 60;
+
+// The remote drawer: over the ring, the zone times and the chart, between the
+// top row (its numbers are what the buttons change) and the day strip. Two
+// rows: the modes on the left, speed and incline up and down right under their
+// numbers, pause and stop under the pulse.
+constexpr int32_t kRemoteTop = 130, kRemoteBottom = 392;
+constexpr int32_t kRemoteRow1 = 142, kRemoteRow2 = 258, kRemoteRowH = 104;
+constexpr int32_t kModesX = 20, kModesW = 282;
+constexpr int32_t kSpeedKeysX = kSpeedX - 2, kSpeedKeysW = 106;
+constexpr int32_t kInclineKeysX = kInclineX, kInclineKeysW = 140;
+constexpr int32_t kActionsX = kPulseX, kActionsW = kWidth - 20 - kPulseX;
+constexpr int32_t kKeyRadius = 14;
+// Every button has a frame, clear but on the mode the belt runs in, so its
+// insides do not move when the frame shows.
+constexpr int32_t kKeyBorder = 3;
+constexpr int32_t kIconSize = 40, kIconGap = 12;  // an icon, and its gap to the text
+constexpr int32_t kModeGap = 18, kPercentGap = 4;  // a mode's speed to its incline, incline to "%"
+// The open drawer underlines speed and incline, the numbers it changes.
+constexpr int32_t kMarkY = 124, kMarkH = 4, kSpeedMarkW = 96, kInclineMarkW = 136;
+// A tap on speed or incline (or their captions) opens and closes the drawer.
+constexpr int32_t kNumbersTapTop = 36;
+// The drawer closes by itself this long after the last tap on it.
+constexpr uint32_t kRemoteHideMs = 6000;
+// A mode is the one the belt runs in within these.
+constexpr float kModeSpeedSlack = 0.05f, kModeInclineSlack = 0.5f;
 
 // Where a moment of the day falls on the strip, clamped to its ends.
 int32_t stripX(int sec, int startSec, int endSec) {
@@ -533,6 +563,7 @@ void Dashboard::build() {
     buildNumbers();
     buildChart();
     buildDay();
+    buildRemote();  // last: over everything on the dashboard
 
     buildStats();
 
@@ -746,6 +777,7 @@ void Dashboard::update(const Model& m) {
     updateStatus(m);
     updateRing(m);
     updateNumbers(m);
+    updateRemote(m);
     updateChart(m);
     updateDay(m);
     updateStats(m);
@@ -764,7 +796,9 @@ void Dashboard::showPage(Page p) {
 void Dashboard::onSwipe(lv_event_t* e) {
     auto* self = static_cast<Dashboard*>(lv_event_get_user_data(e));
     const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_active());
+    if (dir == LV_DIR_BOTTOM) self->setRemoteOpen(false);
     if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
+    self->setRemoteOpen(false);
     self->showPage(self->page_ == Page::Main ? Page::Stats : Page::Main);
 }
 
@@ -1618,6 +1652,287 @@ void Dashboard::layoutStats() {
         // Just as wide as the number: its background breaks the goal line under it.
         place(barMinutes_[i], Align::Center, cx, barTop(barSeconds(d)) - kBarMinutesGap,
               textWidth(minutes.c_str(), &geo_16) + 8);
+    }
+}
+
+// ---------------------------------------------------------------- remote
+
+namespace {
+
+// A mode's incline: "1", "11", "2.5".
+std::string modeIncline(float pct) {
+    if (std::fabs(pct - std::round(pct)) < 0.05f) return std::to_string(static_cast<int>(std::lround(pct)));
+    return oneDecimal(pct);
+}
+
+// The colors of a button, see Dashboard::styleButton().
+enum Look { kLookKey, kLookModeOn, kLookStop, kLookResume };
+
+}  // namespace
+
+void Dashboard::buildRemote() {
+    // Speed and incline with their captions open and close the drawer.
+    lv_obj_t* tap = lv_obj_create(dash_);
+    lv_obj_remove_style_all(tap);
+    lv_obj_remove_flag(tap, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(tap, kSpeedX - 8, kNumbersTapTop);
+    lv_obj_set_size(tap, kPulseX - kSpeedX, kRemoteTop - kNumbersTapTop);
+    lv_obj_add_event_cb(tap, onNumbersTap, LV_EVENT_CLICKED, this);
+
+    speedMark_ = makeBox(dash_);
+    lv_obj_set_pos(speedMark_, kSpeedX + 2, kMarkY);
+    lv_obj_set_size(speedMark_, kSpeedMarkW, kMarkH);
+    lv_obj_set_style_radius(speedMark_, kMarkH / 2, 0);
+    setBg(speedMark_, kSpeed, LV_OPA_COVER);
+    inclineMark_ = makeBox(dash_);
+    lv_obj_set_pos(inclineMark_, kInclineX + 2, kMarkY);
+    lv_obj_set_size(inclineMark_, kInclineMarkW, kMarkH);
+    lv_obj_set_style_radius(inclineMark_, kMarkH / 2, 0);
+    setBg(inclineMark_, kIncline, LV_OPA_COVER);
+
+    // Opaque, and it takes the taps between its buttons: nothing under it
+    // (the ring) reacts while it is open.
+    remote_ = lv_obj_create(dash_);
+    lv_obj_remove_style_all(remote_);
+    lv_obj_remove_flag(remote_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(remote_, 0, kRemoteTop);
+    lv_obj_set_size(remote_, kWidth, kRemoteBottom - kRemoteTop);
+    setBg(remote_, kBg, LV_OPA_COVER);
+    // Any touch on it keeps it open, counted from the press: a finger held
+    // on a key does not see it close.
+    lv_obj_add_event_cb(remote_, onRemoteTouch, LV_EVENT_PRESSED, this);
+
+    using Key = RemoteTap::Key;
+    for (int i = 0; i < kMaxModes; ++i) {
+        makeRemoteButton(i, kModesX, i == 0 ? kRemoteRow1 : kRemoteRow2, kModesW, RemoteTap{Key::Mode, i},
+                         Icon::None, nullptr);
+    }
+    makeRemoteButton(kSpeedUp, kSpeedKeysX, kRemoteRow1, kSpeedKeysW, RemoteTap{Key::SpeedUp}, Icon::Plus, nullptr);
+    makeRemoteButton(kSpeedDown, kSpeedKeysX, kRemoteRow2, kSpeedKeysW, RemoteTap{Key::SpeedDown}, Icon::Minus,
+                     nullptr);
+    makeRemoteButton(kInclineUp, kInclineKeysX, kRemoteRow1, kInclineKeysW, RemoteTap{Key::InclineUp}, Icon::Plus,
+                     nullptr);
+    makeRemoteButton(kInclineDown, kInclineKeysX, kRemoteRow2, kInclineKeysW, RemoteTap{Key::InclineDown},
+                     Icon::Minus, nullptr);
+    makeRemoteButton(kPauseKey, kActionsX, kRemoteRow1, kActionsW, RemoteTap{Key::Pause}, Icon::Pause, "pause");
+    makeRemoteButton(kStopKey, kActionsX, kRemoteRow2, kActionsW, RemoteTap{Key::Stop}, Icon::Stop, "stop");
+    for (RemoteButton& b : buttons_) styleButton(b, false, kLookKey);
+
+    remoteTimer_ = lv_timer_create(onRemoteTimer, kRemoteHideMs, this);
+    lv_timer_pause(remoteTimer_);
+    setRemoteOpen(false);
+}
+
+void Dashboard::makeRemoteButton(int i, int32_t x, int32_t y, int32_t w, RemoteTap tap, Icon icon,
+                                 const char* text) {
+    RemoteButton& b = buttons_[i];
+    b.self = this;
+    b.tap = tap;
+    b.icon = icon;
+    b.obj = lv_obj_create(remote_);
+    lv_obj_remove_style_all(b.obj);
+    lv_obj_remove_flag(b.obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(b.obj, x, y - kRemoteTop);
+    lv_obj_set_size(b.obj, w, kRemoteRowH);
+    lv_obj_set_style_radius(b.obj, kKeyRadius, 0);
+    lv_obj_set_style_bg_opa(b.obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(b.obj, kKeyBorder, 0);
+    lv_obj_set_style_border_color(b.obj, rgb(kWhite), 0);
+    lv_obj_set_style_border_opa(b.obj, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(b.obj, onRemoteButton, LV_EVENT_CLICKED, &b);
+    lv_obj_add_event_cb(b.obj, onRemoteTouch, LV_EVENT_PRESSED, this);
+
+    // Inside the frame: children are placed from its inner edge.
+    const int32_t innerW = w - 2 * kKeyBorder, innerH = kRemoteRowH - 2 * kKeyBorder;
+    if (icon != Icon::None) {
+        b.iconBox = makeBox(b.obj);
+        lv_obj_set_size(b.iconBox, kIconSize, kIconSize);
+        lv_obj_add_event_cb(b.iconBox, onDrawIcon, LV_EVENT_DRAW_MAIN, &b);
+        if (text) b.text = makeLabel(b.obj, &geo_26, kWhite, Align::Left, 0, 0, 10, text);
+        layoutIconAndText(b);
+        return;
+    }
+
+    // A mode: its speed and incline as on the top row, "%" small.
+    if (i >= static_cast<int>(s_.modes.size())) {
+        setVisible(b.obj, false);
+        return;
+    }
+    const WalkMode& mode = s_.modes[i];
+    const std::string speed = oneDecimal(mode.speedKmh), incline = modeIncline(mode.inclinePct);
+    const int32_t sw = textWidth(speed.c_str(), &geo_44), iw = textWidth(incline.c_str(), &geo_44);
+    const int32_t pw = textWidth("%", &geo_18);
+    const int32_t left = (innerW - (sw + kModeGap + iw + kPercentGap + pw)) / 2;
+    const int32_t baseline = (innerH + digitHeight(&geo_44)) / 2;
+    b.speed = makeLabel(b.obj, &geo_44, kSpeed, Align::Left, left, baseline, sw + 4, speed.c_str());
+    b.incline = makeLabel(b.obj, &geo_44, kIncline, Align::Left, left + sw + kModeGap, baseline, iw + 4,
+                          incline.c_str());
+    b.percent = makeLabel(b.obj, &geo_18, kLineLabel, Align::Left, left + sw + kModeGap + iw + kPercentGap,
+                          baseline, pw + 4, "%");
+}
+
+// An icon alone in the middle, or an icon and its text centred together.
+void Dashboard::layoutIconAndText(RemoteButton& b) {
+    const int32_t innerW = lv_obj_get_style_width(b.obj, LV_PART_MAIN) - 2 * kKeyBorder;
+    const int32_t innerH = kRemoteRowH - 2 * kKeyBorder;
+    const int32_t tw = b.text ? textWidth(lv_label_get_text(b.text), &geo_26) : 0;
+    const int32_t left = (innerW - (kIconSize + (b.text ? kIconGap + tw : 0))) / 2;
+    lv_obj_set_pos(b.iconBox, left, (innerH - kIconSize) / 2);
+    if (b.text) {
+        place(b.text, Align::Left, left + kIconSize + kIconGap, (innerH + digitHeight(&geo_26)) / 2, tw + 4);
+    }
+}
+
+// The colors for a button: plain, the mode the belt runs in, stop, resume; a
+// button that does nothing now is dark with gray ink, whatever it is.
+void Dashboard::styleButton(RemoteButton& b, bool enabled, int look) {
+    const int key = enabled ? look : -2;
+    b.enabled = enabled;
+    if (key == b.look) return;
+    b.look = key;
+
+    uint32_t bg = kKeyOff, pressed = kKeyOff;
+    if (enabled) {
+        switch (look) {
+            case kLookModeOn:
+                bg = pressed = kModeOn;
+                break;
+            case kLookStop:
+                bg = kStopBg, pressed = kStopBgPressed;
+                break;
+            case kLookResume:
+                bg = kResumeBg, pressed = kResumeBgPressed;
+                break;
+            default:
+                bg = kKey, pressed = kKeyPressed;
+                break;
+        }
+    }
+    lv_obj_set_style_bg_color(b.obj, rgb(bg), 0);
+    lv_obj_set_style_bg_color(b.obj, rgb(pressed), LV_STATE_PRESSED);
+    lv_obj_set_style_border_opa(b.obj, enabled && look == kLookModeOn ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    b.ink = enabled ? kWhite : kOff;
+    if (b.text) setTextColor(b.text, b.ink);
+    if (b.speed) setTextColor(b.speed, enabled ? kSpeed : kOff);
+    if (b.incline) setTextColor(b.incline, enabled ? kIncline : kOff);
+    if (b.percent) setTextColor(b.percent, enabled ? kLineLabel : kOff);
+    if (b.iconBox) lv_obj_invalidate(b.iconBox);
+}
+
+void Dashboard::updateRemote(const Model& m) {
+    const bool control = m.treadmillUp && m.canControl;
+    const bool moving = control && m.speedKmh > 0.0f;
+    const bool paused = control && m.paused && !moving;
+
+    for (int i = 0; i < kMaxModes && i < static_cast<int>(s_.modes.size()); ++i) {
+        const WalkMode& mode = s_.modes[i];
+        const bool on = moving && std::fabs(m.speedKmh - mode.speedKmh) < kModeSpeedSlack &&
+                        std::fabs(m.inclinePct - mode.inclinePct) < kModeInclineSlack;
+        styleButton(buttons_[i], control && (m.canSetSpeed || m.canSetIncline), on ? kLookModeOn : kLookKey);
+    }
+    styleButton(buttons_[kSpeedUp], moving && m.canSetSpeed, kLookKey);
+    styleButton(buttons_[kSpeedDown], moving && m.canSetSpeed, kLookKey);
+    styleButton(buttons_[kInclineUp], moving && m.canSetIncline, kLookKey);
+    styleButton(buttons_[kInclineDown], moving && m.canSetIncline, kLookKey);
+
+    // Paused, pause turns into resume.
+    RemoteButton& p = buttons_[kPauseKey];
+    const Icon icon = paused ? Icon::Play : Icon::Pause;
+    if (p.icon != icon) {
+        p.icon = icon;
+        p.tap.key = paused ? RemoteTap::Key::Resume : RemoteTap::Key::Pause;
+        setText(p.text, paused ? "resume" : "pause");
+        layoutIconAndText(p);
+        lv_obj_invalidate(p.iconBox);
+    }
+    styleButton(p, paused || moving, paused ? kLookResume : kLookKey);
+    styleButton(buttons_[kStopKey], paused || moving || (control && m.starting), kLookStop);
+
+    setBg(speedMark_, m.treadmillUp ? kSpeed : kOff, LV_OPA_COVER);
+    setBg(inclineMark_, m.treadmillUp ? kIncline : kOff, LV_OPA_COVER);
+}
+
+void Dashboard::setRemoteOpen(bool open) {
+    remoteOpen_ = open;
+    setVisible(remote_, open);
+    setVisible(speedMark_, open);
+    setVisible(inclineMark_, open);
+    if (open) {
+        lv_timer_reset(remoteTimer_);
+        lv_timer_resume(remoteTimer_);
+    } else {
+        lv_timer_pause(remoteTimer_);
+    }
+}
+
+void Dashboard::keepRemoteOpen() {
+    if (remoteOpen_) lv_timer_reset(remoteTimer_);
+}
+
+void Dashboard::onNumbersTap(lv_event_t* e) {
+    // A swipe that started on the numbers switches the page.
+    if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_NONE) return;
+    auto* self = static_cast<Dashboard*>(lv_event_get_user_data(e));
+    self->setRemoteOpen(!self->remoteOpen_);
+}
+
+void Dashboard::onRemoteTouch(lv_event_t* e) {
+    static_cast<Dashboard*>(lv_event_get_user_data(e))->keepRemoteOpen();
+}
+
+void Dashboard::onRemoteButton(lv_event_t* e) {
+    // A command goes only on a tap: a swipe that started on a button sends nothing.
+    if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_NONE) return;
+    const auto* b = static_cast<const RemoteButton*>(lv_event_get_user_data(e));
+    Dashboard* self = b->self;
+    self->keepRemoteOpen();
+    if (!b->enabled) return;
+    const RemoteTap tap = b->tap;
+    if (self->onRemote_) self->onRemote_(tap);
+    // A mode, resume or stop is the last tap for now: the dashboard comes back.
+    using Key = RemoteTap::Key;
+    if (tap.key == Key::Mode || tap.key == Key::Resume || tap.key == Key::Stop) self->setRemoteOpen(false);
+}
+
+void Dashboard::onRemoteTimer(lv_timer_t* t) {
+    static_cast<Dashboard*>(lv_timer_get_user_data(t))->setRemoteOpen(false);
+}
+
+void Dashboard::onDrawIcon(lv_event_t* e) {
+    const auto* b = static_cast<const RemoteButton*>(lv_event_get_user_data(e));
+    lv_layer_t* layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_coords(b->iconBox, &a);
+    const int32_t cx = (a.x1 + a.x2 + 1) / 2, cy = (a.y1 + a.y2 + 1) / 2;
+    const uint32_t c = b->ink;
+    switch (b->icon) {
+        case Icon::Plus:
+            drawRect(layer, cx - 3, cy - 18, cx + 2, cy + 17, c, LV_OPA_COVER, 3);
+            drawRect(layer, cx - 18, cy - 3, cx + 17, cy + 2, c, LV_OPA_COVER, 3);
+            break;
+        case Icon::Minus:
+            drawRect(layer, cx - 18, cy - 3, cx + 17, cy + 2, c, LV_OPA_COVER, 3);
+            break;
+        case Icon::Pause:
+            drawRect(layer, cx - 14, cy - 17, cx - 5, cy + 16, c, LV_OPA_COVER, 2);
+            drawRect(layer, cx + 5, cy - 17, cx + 14, cy + 16, c, LV_OPA_COVER, 2);
+            break;
+        case Icon::Play: {
+            lv_draw_triangle_dsc_t d;
+            lv_draw_triangle_dsc_init(&d);
+            d.color = rgb(c);
+            d.opa = LV_OPA_COVER;
+            d.p[0] = point(cx - 11, cy - 17);
+            d.p[1] = point(cx - 11, cy + 17);
+            d.p[2] = point(cx + 16, cy);
+            lv_draw_triangle(layer, &d);
+            break;
+        }
+        case Icon::Stop:
+            drawRect(layer, cx - 15, cy - 15, cx + 14, cy + 14, c, LV_OPA_COVER, 4);
+            break;
+        case Icon::None:
+            break;
     }
 }
 

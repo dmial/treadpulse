@@ -440,6 +440,12 @@ void tick(uint32_t now) {
     m.goalSeconds = dailyGoalSeconds();
     m.today = dayLog.today(epoch, liveWalk);
     m.beltMoving = moving;
+    const ftms::Controller& control = treadmill.control();
+    m.canControl = control.ready();
+    m.canSetSpeed = control.canSetSpeed();
+    m.canSetIncline = control.canSetIncline();
+    m.paused = control.paused();
+    m.starting = control.starting();
     if (epoch > 0) {
         // The walk in progress counts on the statistics page too, as on the ring.
         archive::Entry liveEntry;
@@ -481,6 +487,45 @@ void tick(uint32_t now) {
     wasMoving = moving;
 }
 
+// A tap on the screen's remote, for the treadmill; treadmill.loop() sends it.
+void onRemoteTap(const screen::RemoteTap& tap) {
+    using Key = screen::RemoteTap::Key;
+    ftms::Controller& c = treadmill.control();
+    const uint32_t now = millis();
+    switch (tap.key) {
+        case Key::Mode: {
+            const userconfig::WalkMode& mode = userconfig::kWalkModes[tap.mode];
+            boardlog::printf("[remote] mode %.1f km/h, %.0f %%\n", mode.speedKmh, mode.inclinePct);
+            c.mode(mode.speedKmh, mode.inclinePct);
+            break;
+        }
+        case Key::SpeedUp:
+            c.stepSpeed(+1, now);
+            break;
+        case Key::SpeedDown:
+            c.stepSpeed(-1, now);
+            break;
+        case Key::InclineUp:
+            c.stepIncline(+1, now);
+            break;
+        case Key::InclineDown:
+            c.stepIncline(-1, now);
+            break;
+        case Key::Pause:
+            boardlog::println("[remote] pause");
+            c.pause(now);
+            break;
+        case Key::Resume:
+            boardlog::println("[remote] resume");
+            c.resume();
+            break;
+        case Key::Stop:
+            boardlog::println("[remote] stop");
+            c.stop(now);
+            break;
+    }
+}
+
 }  // namespace
 
 void setup() {
@@ -493,6 +538,7 @@ void setup() {
     dash.build();
     dash.setTodayInHours(loadTodayInHours());
     dash.onTodayFormatChanged(saveTodayInHours);
+    dash.onRemote(onRemoteTap);
     showMessage("Starting…");
 
     // The log goes to flash from here on, including the lines before.
@@ -517,6 +563,7 @@ void setup() {
 
 void loop() {
     BleLink::loopAll();
+    treadmill.loop(millis());  // the remote's commands go out at once, not on the tick
     heartRate.loop();
     display::loop();
 

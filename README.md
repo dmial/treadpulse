@@ -11,6 +11,7 @@ A big, glanceable second screen for your treadmill: walking time, a daily goal r
 ## Features
 
 - **This walk, in big digits.** Walking time runs only while the belt moves, with the steps under it ([estimated from the speed](docs/how-it-works.md#steps)). Speed and incline next to it.
+- **A remote on the screen.** Tap speed or incline: a drawer opens over the chart with your two walking modes (one tap starts the belt in a mode, or switches to it mid-walk), speed and incline up and down, pause and stop. Resume brings back the speed and incline from before the pause. The numbers you change stay in view, and the drawer closes by itself a few seconds after your last tap. Needs a treadmill that takes FTMS commands; the Merach W50 does.
 - **Daily goal ring.** Minutes walked today out of your goal, and today's steps. The ring is split by pulse, like a day's bar on the two-week page: walking without the strap striped, then the pulse under zone 1 in dark teal (the stripes share it: without the strap the pulse is almost always that low), then each zone in its color, with its minutes outside the ring (a day with only one of them leaves it to the count in the centre). The gray remainder, still to walk to the goal, has its minutes outside too. Past the goal the ring holds the whole day, and each lap over the goal is a thin white arc inside it. Tap the ring to count in hours and minutes ("1h 23m") instead.
 - **Heart rate zones.** The pulse is colored by zone, with how far you are from the next threshold.
 - **Pulse chart of the walk** over the five zones as bands, the zone you are in now brighter, with your two thresholds named and the other zone borders dashed. The chart spans zones 1 to 5 only: a pulse under or over them runs as dots along the edge. Beside the bands, this walk's time in zone 1 and in each zone above it that the walk has reached. Plus where your pulse sat over the last 5 minutes. Between walks the last walk stays on screen, after a restart too; its chart and zone times are grey, as nothing goes into them any more, while the pulse number still follows the strap.
@@ -24,6 +25,10 @@ A big, glanceable second screen for your treadmill: walking time, a daily goal r
 | Above the interval threshold | Daily goal met, in hours and minutes | After the walk |
 |---|---|---|
 | ![Pulse above the interval threshold](docs/images/interval.png) | ![Daily goal met: the whole day split by pulse, a white arc for the minutes over, today's total as 2h 31m](docs/images/goal-met.png) | ![After the walk, two walks waiting for upload](docs/images/after-walk.png) |
+
+**Tap speed or incline for the remote.** The mode the belt runs in is framed; buttons that do nothing right now (speed and incline with the belt standing) are dark. The dashboard itself sends no command: a tap there only opens the drawer, and a swipe never presses a button.
+
+![The remote drawer over a walk: two walking modes, speed and incline up and down, pause and stop](docs/images/remote.png)
 
 **Swipe sideways for the last two weeks.** One bar for each of the 14 days before today: the striped part is walking without the strap, the dark teal above it a pulse under zone 1 (measured, but not yet a training load), then the pulse zones, with the minutes of zones 2 to 5 inside when they fit. Today is on the ring and joins the page tomorrow. On top, over the same 14 days: your average day in minutes and steps, how many of them reached the goal and how many in a row up to yesterday, and how many minutes of the average day fall into zones 1 to 5, the whole training load.
 

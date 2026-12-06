@@ -26,6 +26,23 @@ The folder name is the walk number and its start time in UTC. The number keeps g
 
 The CSV files open in Numbers, Excel or anything that reads CSV.
 
+## The remote
+
+A tap on speed or incline opens the remote: a drawer over the ring and the chart, under the top row (the numbers it changes stay in view) and above the day strip. It holds the walking modes from `src/user_config.h` (`kWalkModes`, two at most), speed and incline up and down by the treadmill's own step (0.1 km/h and 1 % on the Merach W50), pause and stop. It closes by another tap on the numbers, a swipe down, a mode, resume or stop, and by itself 6 seconds after the last touch on it. A sideways swipe still switches the page, and a button sends its command only on a tap, never on a swipe that started on it.
+
+The commands go to the treadmill's Fitness Machine Control Point, one at a time, each after the treadmill answered the one before (`lib/ftms/ftms_control.*`):
+
+- Before the first command the board asks for control; if the treadmill later answers "not permitted", it asks again and repeats the command.
+- A mode with the belt standing (or paused) sends start, then waits for the belt to move (the W50 counts down about 3 seconds and starts at 1.0 km/h), then sets the mode's speed and incline. With the belt moving it only sets them. Stop works during the countdown too, and cancels the mode. If the belt hasn't moved 6 seconds after a start the treadmill accepted, another tap on a mode sends start again; the board never repeats a start by itself, so the belt can't set off later on its own.
+- Resume after a pause sends start, then brings back the speed and incline from before the pause (where the belt was heading, not the values it passed through while slowing down): the treadmill itself starts again at its slowest. This works for a pause from the treadmill's own remote too.
+- One target at a time: an incline waits until the treadmill shows the speed sent before it (6 seconds at most), and the other way round. The W50 drops a new speed when an incline command follows at once.
+- + and − count from what the treadmill shows. Only quick taps add up: a tap within 2 seconds of the last one counts from the target that tap sent, which the treadmill may not show yet.
+- A command without an answer, and a refused stop, are sent again; after three failures in a row everything waiting is dropped. Control granted again after "not permitted" does not end the run, so a treadmill that keeps refusing is given up on too.
+
+On connect the board reads which targets the treadmill accepts and its speed and incline ranges (Fitness Machine Feature, Supported Speed Range, Supported Inclination Range); targets it doesn't take stay dark, and values stay within its range. A treadmill without a control point shows the drawer all dark. A stop from the screen is a stop like the treadmill's own: the walk ends once the treadmill reports it (see [Walks](#walks)). The board's log has a line for every command sent (`[ble] -> set speed 3.70 km/h`), for every refusal, and for what the treadmill reports back: its status (`[ble] status: target speed 3.70 km/h`) and its training state (`[ble] training: manual mode`).
+
+The Merach W50 turns its Bluetooth off when it falls asleep, about 10 minutes after the last walk: the board can't reach it then, and one press on the treadmill's own remote wakes it. Awake, it starts from the screen.
+
 ## Steps
 
 The treadmill doesn't count steps, so the board estimates them from the belt speed: each second of walking adds a second's worth of steps at the current speed. Steps per minute follow a straight line in speed, set in `src/user_config.h`:
@@ -135,7 +152,7 @@ If the board restarts mid-walk while the treadmill keeps going, you get two walk
 
 | Path | What it does |
 |---|---|
-| `lib/ftms/` | Parses treadmill data (FTMS). No Arduino dependencies |
+| `lib/ftms/` | Parses treadmill data (FTMS); the remote's commands to the treadmill, one at a time. No Arduino dependencies |
 | `lib/heart_rate/` | Parses heart rate strap data (Heart Rate Measurement). No Arduino dependencies |
 | `lib/strap/` | The strap's raw data: the `strap.bin` format, the queue in front of it, Polar's measurement commands (PMD). No Arduino dependencies |
 | `lib/walk/` | Walking time, walks, segments, distance, elevation gain, pulse stats; the per-second log format and power-loss recovery. No Arduino dependencies |
@@ -143,9 +160,9 @@ If the board restarts mid-walk while the treadmill keeps going, you get two walk
 | `lib/day/` | Today's total and the walks on the day strip |
 | `lib/archive/` | The history: one line per kept walk, read back and merged. No Arduino dependencies |
 | `lib/stats/` | The last two weeks for the statistics page: days from the history, totals over them. No Arduino dependencies |
-| `lib/screen/` | The dashboard (LVGL): layout, pulse chart, ring, day strip; Geologica fonts (`tools/make_fonts.sh`). No Arduino dependencies: the same code renders on a computer (`pio run -e sim`) |
+| `lib/screen/` | The dashboard (LVGL): layout, pulse chart, ring, day strip, the remote drawer; Geologica fonts (`tools/make_fonts.sh`). No Arduino dependencies: the same code renders on a computer (`pio run -e sim`) |
 | `src/ble_link.*` | Bluetooth: scanning, connecting, subscribing, reconnecting (NimBLE) |
-| `src/treadmill_link.*` | Treadmill link on top of `ble_link` |
+| `src/treadmill_link.*` | Treadmill link on top of `ble_link`; sends the remote's commands |
 | `src/heart_rate_link.*` | Heart rate strap link on top of `ble_link`; starts a Polar strap's ECG and accelerometer and queues everything for `strap.bin` |
 | `src/display.*` | The board's RGB panel and its link to LVGL |
 | `src/touch.*` | The touch controller (GT911), polled over I2C, as LVGL's pointer |
