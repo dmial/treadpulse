@@ -1784,10 +1784,9 @@ void Dashboard::layoutIconAndText(RemoteButton& b) {
 }
 
 // The colors for a button: plain, the mode the belt runs in, stop, resume; a
-// button that does nothing now is dark with gray ink, whatever it is. Framed:
-// a white frame around it, as around the mode the belt runs in.
-void Dashboard::styleButton(RemoteButton& b, bool enabled, int look, bool framed) {
-    const int key = enabled ? look + (framed ? 16 : 0) : -2;
+// button that does nothing now is dark with gray ink, whatever it is.
+void Dashboard::styleButton(RemoteButton& b, bool enabled, int look) {
+    const int key = enabled ? look : -2;
     b.enabled = enabled;
     if (key == b.look) return;
     b.look = key;
@@ -1811,8 +1810,7 @@ void Dashboard::styleButton(RemoteButton& b, bool enabled, int look, bool framed
     }
     lv_obj_set_style_bg_color(b.obj, rgb(bg), 0);
     lv_obj_set_style_bg_color(b.obj, rgb(pressed), LV_STATE_PRESSED);
-    lv_obj_set_style_border_opa(b.obj, enabled && (look == kLookModeOn || framed) ? LV_OPA_COVER : LV_OPA_TRANSP,
-                                0);
+    lv_obj_set_style_border_opa(b.obj, enabled && look == kLookModeOn ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     b.ink = enabled ? kWhite : kOff;
     if (b.text) setTextColor(b.text, b.ink);
     if (b.speed) setTextColor(b.speed, enabled ? kSpeed : kOff);
@@ -1829,8 +1827,8 @@ void Dashboard::updateRemote(const Model& m) {
     const bool ready = control && m.canStart;
 
     // Asleep, a start or a mode wakes the treadmill first. While it wakes, the
-    // key tapped is lit as the mode the belt runs in (a start: framed) until
-    // the treadmill takes commands; another start or mode replaces it.
+    // mode tapped is lit as the mode the belt runs in until the treadmill
+    // takes commands; another mode replaces it.
     const bool asleep = !m.treadmillUp && m.canWake;
     wakeKeys_ = asleep || m.waking;
 
@@ -1848,19 +1846,26 @@ void Dashboard::updateRemote(const Model& m) {
     styleButton(buttons_[kInclineDown], ready && moving && m.canSetIncline, kLookKey);
 
     // One key: start while the belt stands (or the treadmill sleeps), pause
-    // while it moves, resume while paused.
+    // while it moves, resume while paused. From a start, mode or resume until
+    // the belt moves (the treadmill wakes, or counts down) it is dark and reads
+    // "starting": the start is on its way, and stop calls it off.
     RemoteButton& p = buttons_[kPauseKey];
     using Key = RemoteTap::Key;
     const Key key = moving ? Key::Pause : paused ? Key::Resume : Key::Start;
-    if (p.tap.key != key) {
+    const bool startGoes = !moving && (m.waking || (control && m.starting));
+    const char* text = startGoes            ? "starting"
+                       : key == Key::Start  ? "start"
+                       : key == Key::Resume ? "resume"
+                                            : "pause";
+    if (p.tap.key != key || std::strcmp(lv_label_get_text(p.text), text) != 0) {
         p.tap.key = key;
         p.icon = key == Key::Pause ? Icon::Pause : Icon::Play;
-        setText(p.text, key == Key::Start ? "start" : key == Key::Resume ? "resume" : "pause");
+        setText(p.text, text);
         layoutIconAndText(p);
         lv_obj_invalidate(p.iconBox);
     }
-    styleButton(p, key == Key::Start ? wakeKeys_ || ready : ready, key == Key::Pause ? kLookKey : kLookResume,
-                key == Key::Start && m.waking && m.wakingMode < 0);
+    styleButton(p, !startGoes && (key == Key::Start ? wakeKeys_ || ready : ready),
+                key == Key::Pause ? kLookKey : kLookResume);
     // Stop also calls off a start that waits for the treadmill to wake.
     styleButton(buttons_[kStopKey], paused || moving || (control && m.starting) || m.waking, kLookStop);
 

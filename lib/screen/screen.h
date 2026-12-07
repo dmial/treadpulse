@@ -117,7 +117,8 @@ struct Model {
     // or a mode wakes it the remote's way first, then starts the belt.
     bool canWake = false;
     // A start or a mode tapped while it slept waits for it to wake and take
-    // commands: its key stays lit, the drawer open, stop cancels it.
+    // commands: a mode's key stays lit, start reads "starting", the drawer
+    // stays open, stop cancels it.
     bool waking = false;
     int wakingMode = -1;  // the mode waited for; -1: a plain start
 
@@ -280,7 +281,7 @@ class Dashboard {
     void updateWalkMinutes();
     void updateStats(const Model& m);
     void updateRemote(const Model& m);
-    void styleButton(RemoteButton& b, bool enabled, int look, bool framed = false);
+    void styleButton(RemoteButton& b, bool enabled, int look);
     void keepRemoteOpen();
     void layoutStats();
     void loadPage();

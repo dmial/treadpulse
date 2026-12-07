@@ -120,23 +120,25 @@ int main(int argc, char** argv) {
     // The remote drawer, open over a walk: walking in the last mode, paused,
     // paused a moment ago (the treadmill takes nothing yet), the belt
     // standing, the treadmill out of reach, asleep (its radio remote known),
-    // waking for the first mode, waking for a plain start.
+    // waking for the first mode, waking for a plain start, awake and counting
+    // down to a start.
     const screen::Settings settings = screenSettings();
-    const char* remoteNames[] = {"walking", "paused",       "just_paused",  "standing",
-                                 "no_treadmill", "asleep", "waking_mode", "waking_start"};
-    for (int i = 0; i < 8; ++i) {
+    const char* remoteNames[] = {"walking",      "paused", "just_paused", "standing", "no_treadmill",
+                                 "asleep",       "waking_mode", "waking_start", "starting"};
+    for (int i = 0; i < 9; ++i) {
         screen::Model m = screen::demo::scene(0, dailyGoalSeconds(), settings.zones);
         m.canControl = m.canSetSpeed = m.canSetIncline = true;
         if (!settings.modes.empty()) {
             m.speedKmh = settings.modes.back().speedKmh;
             m.inclinePct = settings.modes.back().inclinePct;
         }
-        if (i >= 1 && i <= 3) m.speedKmh = m.inclinePct = 0.0f;
+        if ((i >= 1 && i <= 3) || i == 8) m.speedKmh = m.inclinePct = 0.0f;
         m.paused = i == 1 || i == 2;
         m.canStart = i != 2;
-        m.treadmillUp = i < 4;
-        m.canWake = i >= 5;
-        m.waking = i >= 6;
+        m.starting = i == 8;
+        m.treadmillUp = i < 4 || i == 8;
+        m.canWake = i >= 5 && i <= 7;
+        m.waking = i == 6 || i == 7;
         m.wakingMode = i == 6 ? 0 : -1;
         dash.update(m);
         dash.setRemoteOpen(true);
