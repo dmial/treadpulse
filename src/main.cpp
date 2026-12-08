@@ -21,6 +21,7 @@
 #include "board_log.h"
 #include "celebrate.h"
 #include "celebration.h"
+#include "pixel_view.h"
 #include "clock_sync.h"
 #include "day_log.h"
 #include "display.h"
@@ -96,6 +97,9 @@ Beeper beeper(sound);
 // chosen on the settings page.
 screen::Celebration party;
 celebrate::Watcher partyWatcher;
+// Today's walking as of the last tick, for what the celebrations show.
+uint32_t todaySecondsNow = 0;
+uint32_t todayStepsNow = 0;
 celebrate::Choice partyChoice = celebrate::Choice::Alternate;
 
 uint32_t nextTickMs = 0;
@@ -349,9 +353,19 @@ celebrate::Theme partyTheme(int dayKey) {
 
 // Plays `moment` now: its tune from the sound's task, its banner over the page.
 void celebrateNow(celebrate::Moment moment, const char* why) {
-    const celebrate::Theme theme = partyTheme(todayKey(nowEpoch()));
+    const int64_t epoch = nowEpoch();
+    const celebrate::Theme theme = partyTheme(todayKey(epoch));
+    screen::Celebration::Facts facts;
+    if (epoch > 0) {
+        // The game's DAY n: the history's first day is day 1.
+        const int64_t first = historyStart > 0 ? historyStart : epoch;
+        facts.day = static_cast<int>(celebrate::dayNumber(todayKey(epoch)) - celebrate::dayNumber(todayKey(first))) + 1;
+    }
+    facts.goalSeconds = dailyGoalSeconds();
+    facts.todaySeconds = todaySecondsNow;
+    facts.todaySteps = todayStepsNow;
     sound.play(celebrate::tune(theme, moment));
-    party.show(theme, moment, dailyGoalSeconds(), celebrate::showSeconds(theme, moment));
+    party.show(theme, moment, facts, celebrate::showSeconds(theme, moment));
     boardlog::printf("[party] %s, %s: %s\n", theme == celebrate::Theme::Game ? "game" : "garden",
                      moment == celebrate::Moment::DayStart ? "the day's start" : "the goal", why);
 }
@@ -547,6 +561,8 @@ void tick(uint32_t now) {
     m.goalSeconds = dailyGoalSeconds();
     m.today = dayLog.today(epoch, liveWalk);
     m.dayKey = todayKey(epoch);
+    todaySecondsNow = m.today.totalSeconds;
+    todayStepsNow = m.today.totalSteps;
     m.beltMoving = moving;
     const ftms::Controller& control = treadmill.control();
     m.canControl = control.ready();
@@ -673,6 +689,7 @@ void setup() {
     boardlog::printf("\n[boot] treadmill display v4, started by %s\n", resetReason());
 
     display::begin();
+    screen::PixelView::setDirectFill(display::fillRect);  // pictures draw past LVGL (pixel_view.h)
     touch::begin();  // before the speaker: both use one pin (board.h)
     dash.build();
     dash.setTodayInHours(loadTodayInHours());
@@ -683,6 +700,18 @@ void setup() {
     dash.onCelebrationChoice(saveCelebrationChoice);
     dash.onCelebrationPreview([](celebrate::Moment moment) { celebrateNow(moment, "a preview"); });
     party.build();
+    party.onCover([](bool on) {
+        dash.setCovered(on);
+        if (!on) {
+            const screen::Celebration::Frames f = party.lastFrames();
+            boardlog::printf("[party] %d frames in %lu ms, slowest %lu ms\n", f.count,
+                             static_cast<unsigned long>(f.ms), static_cast<unsigned long>(f.slowestMs));
+        }
+    });
+    party.onSkip([] {
+        sound.stop();
+        boardlog::println("[party] skipped by a tap");
+    });
     showMessage("Starting…");
 
     // The log goes to flash from here on, including the lines before.

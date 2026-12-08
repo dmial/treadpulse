@@ -61,6 +61,13 @@ void Sound::add(const synth::Tune& tune) {
     xTaskNotifyGive(player);
 }
 
+void Sound::stop() {
+    if (!player) return;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    synthesizer.stop();
+    xSemaphoreGive(lock);
+}
+
 void Sound::task(void* self) { static_cast<Sound*>(self)->run(); }
 
 void Sound::run() {

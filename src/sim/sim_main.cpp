@@ -18,6 +18,7 @@
 #include "screen.h"
 #include "screen_demo.h"
 #include "screen_settings.h"
+#include "tunes.h"
 
 namespace {
 
@@ -170,21 +171,45 @@ int main(int argc, char** argv) {
         dash.setCelebrationChoice(celebrate::Choice::Alternate);
         dash.showPage(screen::Dashboard::Page::Main);
     }
-    // The celebrations over a walk: each theme, each moment.
+    // The celebrations over a walk. The game frame by frame: a few moments of
+    // each picture, as named; the garden's banner for now.
     {
         screen::Celebration party;
         party.build();
-        const char* names[2][2] = {{"garden_morning", "garden_goal"}, {"game_morning", "game_goal"}};
-        for (const auto theme : {celebrate::Theme::Garden, celebrate::Theme::Game}) {
-            for (const auto moment : {celebrate::Moment::DayStart, celebrate::Moment::Goal}) {
-                dash.update(screen::demo::scene(0, dailyGoalSeconds(), settings.zones));
-                party.show(theme, moment, dailyGoalSeconds(), 5.0f);
-                lv_refr_now(disp);
-                const std::string name = names[static_cast<int>(theme)][static_cast<int>(moment)];
-                if (!writeBmp(dir + "/13_party_" + name + ".bmp")) return 1;
-            }
+        screen::Celebration::Facts facts;
+        facts.day = 147;
+        facts.goalSeconds = dailyGoalSeconds();
+        facts.todaySeconds = dailyGoalSeconds();
+        facts.todaySteps = 11220;
+        const struct {
+            celebrate::Moment moment;
+            float t;
+            const char* name;
+        } frames[] = {{celebrate::Moment::DayStart, 0.15f, "start_dissolve"},
+                      {celebrate::Moment::DayStart, 0.9f, "start_run"},
+                      {celebrate::Moment::DayStart, 1.9f, "start_jump"},
+                      {celebrate::Moment::DayStart, 2.4f, "start_text"},
+                      {celebrate::Moment::DayStart, 4.6f, "start_out"},
+                      {celebrate::Moment::Goal, 0.45f, "goal_drop"},
+                      {celebrate::Moment::Goal, 1.8f, "goal_minutes"},
+                      {celebrate::Moment::Goal, 3.95f, "goal_stars"},
+                      {celebrate::Moment::Goal, 5.0f, "goal_rain"}};
+        for (const auto& f : frames) {
+            dash.update(screen::demo::scene(0, dailyGoalSeconds(), settings.zones));
+            const celebrate::Theme game = celebrate::Theme::Game;
+            party.showFrame(game, f.moment, facts, celebrate::showSeconds(game, f.moment), f.t);
+            lv_refr_now(disp);
+            if (!writeBmp(dir + "/13_game_" + f.name + ".bmp")) return 1;
+        }
+        for (const auto moment : {celebrate::Moment::DayStart, celebrate::Moment::Goal}) {
+            dash.update(screen::demo::scene(0, dailyGoalSeconds(), settings.zones));
+            party.showFrame(celebrate::Theme::Garden, moment, facts, 5.0f, 1.0f);
+            lv_refr_now(disp);
+            const std::string name = moment == celebrate::Moment::DayStart ? "start" : "goal";
+            if (!writeBmp(dir + "/13_garden_" + name + ".bmp")) return 1;
         }
         party.hide();
+        lv_refr_now(disp);
     }
     dash.message("Connecting to Wi-Fi…", "then uploading walks");
     lv_refr_now(disp);

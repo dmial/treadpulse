@@ -13,6 +13,8 @@ class Sound {
     void play(const synth::Tune& tune);
     // Adds `tune` over whatever plays (a beep during a celebration).
     void add(const synth::Tune& tune);
+    // Ends whatever plays.
+    void stop();
 
    private:
     static void task(void* self);

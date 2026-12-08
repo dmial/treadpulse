@@ -147,4 +147,8 @@ void refreshNow() {
     if (disp) lv_refr_now(disp);
 }
 
+void fillRect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t rgb565) {
+    if (gfx) gfx->fillRect(x, y, w, h, rgb565);
+}
+
 }  // namespace display

@@ -186,6 +186,9 @@ class Dashboard {
     void onRemote(std::function<void(const RemoteTap&)> cb) { onRemote_ = std::move(cb); }
     // Opens or closes the remote drawer (a tap on speed or incline does it too).
     void setRemoteOpen(bool open);
+    // While covered by a celebration's picture over the whole screen, update()
+    // changes nothing on screen, so nothing under the picture is redrawn.
+    void setCovered(bool covered) { covered_ = covered; }
     bool remoteOpen() const { return remoteOpen_; }
 
     // The celebrations' theme, as the settings page shows it.
@@ -418,6 +421,7 @@ class Dashboard {
     uint32_t barsScaleS_ = 1;  // seconds at the top of the bars' area
     Page page_ = Page::Main;
     bool wasMoving_ = false;
+    bool covered_ = false;
 
     // What the chart and the day strip draw, kept from the last update(); the
     // chart is rebuilt (and redrawn) only when its input changes.

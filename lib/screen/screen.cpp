@@ -775,6 +775,7 @@ void Dashboard::update(const Model& m) {
     // The belt starting brings the dashboard back from the other pages.
     if (m.beltMoving && !wasMoving_) page_ = Page::Main;
     wasMoving_ = m.beltMoving;
+    if (covered_) return;
     loadPage();
     updateStatus(m);
     updateRing(m);
