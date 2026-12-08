@@ -19,6 +19,8 @@
 #include "beeper.h"
 #include "ble_link.h"
 #include "board_log.h"
+#include "celebrate.h"
+#include "celebration.h"
 #include "clock_sync.h"
 #include "day_log.h"
 #include "display.h"
@@ -28,9 +30,11 @@
 #include "radio_remote_link.h"
 #include "screen.h"
 #include "screen_settings.h"
+#include "sound.h"
 #include "stats.h"
 #include "storage.h"
 #include "touch.h"
+#include "tunes.h"
 #include "treadmill_link.h"
 #include "uploader.h"
 #include "wake.h"
@@ -86,7 +90,13 @@ day::DayLog dayLog(userconfig::kDayResetHour);
 pulse::LineWatcher pulseLines(userconfig::kPulseCeilingBpm, userconfig::kPulseIntervalBpm);
 Storage storage;
 screen::Dashboard dash(screenSettings());
-Beeper beeper;
+Sound sound;
+Beeper beeper(sound);
+// The morning greeting and the party at the goal (celebrate.h), in the theme
+// chosen on the settings page.
+screen::Celebration party;
+celebrate::Watcher partyWatcher;
+celebrate::Choice partyChoice = celebrate::Choice::Alternate;
 
 uint32_t nextTickMs = 0;
 uint32_t lastNetMs = 0;
@@ -308,6 +318,44 @@ void saveTodayInHours(bool on) {
     prefs.end();
 }
 
+// The celebrations' theme, as chosen on the settings page, kept in NVS too.
+celebrate::Choice loadCelebrationChoice() {
+    Preferences prefs;
+    prefs.begin("screen", false);
+    const uint8_t code = prefs.getUChar("party", celebrate::toCode(celebrate::Choice::Alternate));
+    prefs.end();
+    return celebrate::fromCode(code);
+}
+
+void saveCelebrationChoice(celebrate::Choice c) {
+    partyChoice = c;
+    Preferences prefs;
+    prefs.begin("screen", false);
+    prefs.putUChar("party", celebrate::toCode(c));
+    prefs.end();
+    boardlog::printf("[party] theme: %s\n", c == celebrate::Choice::Alternate ? "alternate"
+                                              : c == celebrate::Choice::Garden  ? "garden"
+                                                                                 : "game");
+}
+
+int todayKey(int64_t epoch) { return epoch > 0 ? day::dayKey(epoch, userconfig::kDayResetHour) : 0; }
+
+// Today's theme; without a clock, taking turns cannot tell whose day it is,
+// and a preview shows the garden.
+celebrate::Theme partyTheme(int dayKey) {
+    if (partyChoice == celebrate::Choice::Alternate && dayKey == 0) return celebrate::Theme::Garden;
+    return dayKey > 0 ? celebrate::themeOf(partyChoice, dayKey) : celebrate::themeOfDay(partyChoice, 0);
+}
+
+// Plays `moment` now: its tune from the sound's task, its banner over the page.
+void celebrateNow(celebrate::Moment moment, const char* why) {
+    const celebrate::Theme theme = partyTheme(todayKey(nowEpoch()));
+    sound.play(celebrate::tune(theme, moment));
+    party.show(theme, moment, dailyGoalSeconds(), celebrate::showSeconds(theme, moment));
+    boardlog::printf("[party] %s, %s: %s\n", theme == celebrate::Theme::Game ? "game" : "garden",
+                     moment == celebrate::Moment::DayStart ? "the day's start" : "the goal", why);
+}
+
 // Internal RAM is what Wi-Fi and Bluetooth need and what runs out first; the
 // largest free block shows whether a big buffer still fits.
 void logMemory() {
@@ -498,6 +546,7 @@ void tick(uint32_t now) {
     m.bpm = hr.bpm;
     m.goalSeconds = dailyGoalSeconds();
     m.today = dayLog.today(epoch, liveWalk);
+    m.dayKey = todayKey(epoch);
     m.beltMoving = moving;
     const ftms::Controller& control = treadmill.control();
     m.canControl = control.ready();
@@ -529,6 +578,10 @@ void tick(uint32_t now) {
     m.columns = history.columns(screen::kChartColumns, screen::kChartMinSpanS);
     m.chartSpanS = history.spanSeconds(screen::kChartMinSpanS);
     dash.update(m);
+
+    if (const auto moment = partyWatcher.update(m.dayKey, m.today.totalSeconds, m.goalSeconds, moving)) {
+        celebrateNow(*moment, "now");
+    }
 
     // Pulse lines, only while actually walking with the strap on.
     switch (pulseLines.update(moving && heartRateUp, hr.bpm)) {
@@ -625,6 +678,11 @@ void setup() {
     dash.setTodayInHours(loadTodayInHours());
     dash.onTodayFormatChanged(saveTodayInHours);
     dash.onRemote(onRemoteTap);
+    partyChoice = loadCelebrationChoice();
+    dash.setCelebrationChoice(partyChoice);
+    dash.onCelebrationChoice(saveCelebrationChoice);
+    dash.onCelebrationPreview([](celebrate::Moment moment) { celebrateNow(moment, "a preview"); });
+    party.build();
     showMessage("Starting…");
 
     // The log goes to flash from here on, including the lines before.
@@ -635,7 +693,7 @@ void setup() {
     clocksync::begin();  // the time zone, which the history's days follow
     tidyHistory();
     loadHistory();
-    beeper.begin();
+    if (!sound.begin()) boardlog::println("[sound] the speaker did not start");
     dayLog.loadCsv(storage.readDayLog().c_str());
 
     netSession(kBootUploadBudgetMs, "boot");

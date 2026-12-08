@@ -21,9 +21,12 @@
 // seconds after the last tap. The dashboard itself sends nothing: a tap on it
 // only opens the drawer, and a swipe never presses a button.
 //
-// A second page, reached by a sideways swipe, shows the two weeks before today:
-// each day's walking split by pulse zone, and totals over them. Today is on the
-// ring. The dashboard comes back by itself when the belt starts moving.
+// Sideways swipes go through three pages, left to the next, right back, round
+// and round. The second shows the two weeks before today: each day's walking
+// split by pulse zone, and totals over them. Today is on the ring. The third
+// holds the settings: the theme of the celebrations (the garden and the game
+// day by day, or always one of them) and two keys that play them now. The
+// dashboard comes back by itself when the belt starts moving.
 //
 // Gray means "no live signal", per source: the treadmill's values and the
 // pulse go gray independently.
@@ -39,6 +42,7 @@
 #include <utility>
 #include <vector>
 
+#include "celebrate.h"
 #include "day_log.h"
 #include "pulse_level.h"
 #include "pulse_zones.h"
@@ -129,6 +133,7 @@ struct Model {
     // The day
     uint32_t goalSeconds = 0;
     day::Today today;
+    int dayKey = 0;  // today as yyyymmdd (day::dayKey), 0 while the clock is not set
 
     // The current walk in kChartColumns columns (empty: nothing to draw)
     std::vector<walk::Column> columns;
@@ -154,7 +159,8 @@ struct Settings {
 
 class Dashboard {
    public:
-    enum class Page { Main, Stats };
+    enum class Page { Main, Stats, Settings };
+    static constexpr int kPageCount = 3;
 
     explicit Dashboard(const Settings& s) : s_(s) {}
 
@@ -181,6 +187,13 @@ class Dashboard {
     // Opens or closes the remote drawer (a tap on speed or incline does it too).
     void setRemoteOpen(bool open);
     bool remoteOpen() const { return remoteOpen_; }
+
+    // The celebrations' theme, as the settings page shows it.
+    void setCelebrationChoice(celebrate::Choice c);
+    // Called after a tap on the settings page chose another theme, e.g. to keep it.
+    void onCelebrationChoice(std::function<void(celebrate::Choice)> cb) { onChoice_ = std::move(cb); }
+    // Called on a tap on one of the settings page's keys that play a celebration now.
+    void onCelebrationPreview(std::function<void(celebrate::Moment)> cb) { onPreview_ = std::move(cb); }
 
    private:
     // The ring's parts, as a day's bar on the statistics page: [0] walking
@@ -256,6 +269,7 @@ class Dashboard {
     void buildDay();
     void buildStats();
     void buildRemote();
+    void buildSettings();
     void makeRemoteButton(int i, int32_t x, int32_t y, int32_t w, RemoteTap tap, Icon icon, const char* text);
     void layoutIconAndText(RemoteButton& b);
 
@@ -285,6 +299,20 @@ class Dashboard {
     void keepRemoteOpen();
     void layoutStats();
     void loadPage();
+    // A key on the settings page: a theme (`index` as celebrate::Choice) or a
+    // preview (0 the day's start, 1 the goal).
+    struct SettingsKey {
+        Dashboard* self = nullptr;
+        int index = 0;
+        lv_obj_t* obj = nullptr;
+    };
+    void makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y, int32_t w, const char* title,
+                         const char* detail, lv_event_cb_t onTap);
+    void updateSettings(const Model& m);
+    void styleChoices();
+    void updateThemeLine();
+    static void onChoiceKey(lv_event_t* e);
+    static void onPreviewKey(lv_event_t* e);
 
     static void onRingTap(lv_event_t* e);
     static void onNumbersTap(lv_event_t* e);
@@ -428,6 +456,17 @@ class Dashboard {
     bool hasToday_ = false;  // an update() came; until then the ring stays empty
     TodayView today_;
     std::function<void(bool)> onTodayFormat_;
+
+    // The settings page
+    lv_obj_t* settings_ = nullptr;
+    lv_obj_t* settingsClock_ = nullptr;
+    lv_obj_t* themeLine_ = nullptr;  // what today and tomorrow get
+    std::array<SettingsKey, 3> choiceKeys_{};
+    std::array<SettingsKey, 2> previewKeys_{};
+    celebrate::Choice choice_ = celebrate::Choice::Alternate;
+    int settingsDayKey_ = -1;  // the day the theme line was written for
+    std::function<void(celebrate::Choice)> onChoice_;
+    std::function<void(celebrate::Moment)> onPreview_;
 };
 
 }  // namespace screen

@@ -566,14 +566,16 @@ void Dashboard::build() {
     buildRemote();  // last: over everything on the dashboard
 
     buildStats();
+    buildSettings();
 
     msg_ = makeScreen();
     msgTitle_ = makeLabel(msg_, &geo_26, kWhite, Align::Center, kWidth / 2, 232, 760);
     msgDetail_ = makeLabel(msg_, &geo_18, kMuted, Align::Center, kWidth / 2, 270, 760);
 
-    // A sideways swipe anywhere switches between the dashboard and the statistics.
+    // A sideways swipe anywhere goes to the next page or back.
     lv_obj_add_event_cb(dash_, onSwipe, LV_EVENT_GESTURE, this);
     lv_obj_add_event_cb(stats_, onSwipe, LV_EVENT_GESTURE, this);
+    lv_obj_add_event_cb(settings_, onSwipe, LV_EVENT_GESTURE, this);
 
     lv_screen_load(dash_);
 }
@@ -770,7 +772,7 @@ void Dashboard::buildStats() {
 // ---------------------------------------------------------------- update
 
 void Dashboard::update(const Model& m) {
-    // The belt starting brings the dashboard back from the statistics.
+    // The belt starting brings the dashboard back from the other pages.
     if (m.beltMoving && !wasMoving_) page_ = Page::Main;
     wasMoving_ = m.beltMoving;
     loadPage();
@@ -781,10 +783,11 @@ void Dashboard::update(const Model& m) {
     updateChart(m);
     updateDay(m);
     updateStats(m);
+    updateSettings(m);
 }
 
 void Dashboard::loadPage() {
-    lv_obj_t* page = page_ == Page::Stats ? stats_ : dash_;
+    lv_obj_t* page = page_ == Page::Stats ? stats_ : page_ == Page::Settings ? settings_ : dash_;
     if (lv_screen_active() != page) lv_screen_load(page);
 }
 
@@ -799,7 +802,9 @@ void Dashboard::onSwipe(lv_event_t* e) {
     if (dir == LV_DIR_BOTTOM) self->setRemoteOpen(false);
     if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) return;
     self->setRemoteOpen(false);
-    self->showPage(self->page_ == Page::Main ? Page::Stats : Page::Main);
+    // Left on to the next page, right back to the one before; round and round.
+    const int step = dir == LV_DIR_LEFT ? 1 : kPageCount - 1;
+    self->showPage(static_cast<Page>((static_cast<int>(self->page_) + step) % kPageCount));
 }
 
 void Dashboard::message(const char* title, const char* detail) {
@@ -2149,6 +2154,136 @@ void Dashboard::drawDay(lv_layer_t* layer) const {
         const int32_t x = std::min(std::max(xAt(now), kDayX + 1), kDayX + kDayW - 2);
         drawRect(layer, x - 1, y1, x, y2, kNow);
     }
+}
+
+// ---------------------------------------------------------------- settings page
+
+namespace {
+
+// The settings page: the celebrations' theme in three keys, a line on what
+// today and tomorrow get, then two keys that play them now. Keys as on the
+// remote: the one chosen framed in white.
+constexpr int32_t kSetX = 32, kSetW = kWidth - 2 * kSetX;
+constexpr int32_t kSetTitleBaseline = 80, kSetCaptionBaseline = 110;
+constexpr int32_t kSetKeyH = 104, kSetGap = 14;
+constexpr int32_t kChoiceTop = 136, kChoiceW = (kSetW - 2 * kSetGap) / 3;
+constexpr int32_t kThemeLineBaseline = kChoiceTop + kSetKeyH + 36;
+constexpr int32_t kPreviewTop = 330, kPreviewW = (kSetW - kSetGap) / 2;
+
+struct KeyText {
+    const char* title;
+    const char* detail;
+};
+// In the order of celebrate::Choice.
+constexpr KeyText kChoiceText[] = {
+    {"Alternate", "garden, then game"}, {"Garden", "a flower a day"}, {"Game", "a level a day"}};
+constexpr const char* kPreviewText[] = {"Show the day's start", "Show the goal"};
+
+const char* themeName(celebrate::Theme t) { return t == celebrate::Theme::Garden ? "garden" : "game"; }
+
+}  // namespace
+
+void Dashboard::buildSettings() {
+    settings_ = makeScreen();
+    settingsClock_ = makeLabel(settings_, &geo_18, kMuted, Align::Center, kWidth / 2, kStatusBaseline, 120);
+    makeLabel(settings_, &geo_26, kWhite, Align::Left, kSetX, kSetTitleBaseline, kSetW, "Celebrations");
+    makeLabel(settings_, &geo_18, kMuted, Align::Left, kSetX, kSetCaptionBaseline, kSetW,
+              "a greeting at the first walk of the day, a party at the goal");
+    for (int i = 0; i < static_cast<int>(choiceKeys_.size()); ++i) {
+        makeSettingsKey(choiceKeys_[i], i, kSetX + i * (kChoiceW + kSetGap), kChoiceTop, kChoiceW,
+                        kChoiceText[i].title, kChoiceText[i].detail, onChoiceKey);
+    }
+    themeLine_ = makeLabel(settings_, &geo_18, kLineLabel, Align::Left, kSetX, kThemeLineBaseline, kSetW);
+    for (int i = 0; i < static_cast<int>(previewKeys_.size()); ++i) {
+        makeSettingsKey(previewKeys_[i], i, kSetX + i * (kPreviewW + kSetGap), kPreviewTop, kPreviewW,
+                        kPreviewText[i], nullptr, onPreviewKey);
+    }
+    styleChoices();
+}
+
+void Dashboard::makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y, int32_t w, const char* title,
+                                const char* detail, lv_event_cb_t onTap) {
+    k.self = this;
+    k.index = index;
+    k.obj = lv_obj_create(settings_);
+    lv_obj_remove_style_all(k.obj);
+    lv_obj_remove_flag(k.obj, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(k.obj, x, y);
+    lv_obj_set_size(k.obj, w, kSetKeyH);
+    lv_obj_set_style_radius(k.obj, kKeyRadius, 0);
+    lv_obj_set_style_bg_opa(k.obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(k.obj, rgb(kKey), 0);
+    lv_obj_set_style_bg_color(k.obj, rgb(kKeyPressed), LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(k.obj, kKeyBorder, 0);
+    lv_obj_set_style_border_color(k.obj, rgb(kWhite), 0);
+    lv_obj_set_style_border_opa(k.obj, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(k.obj, onTap, LV_EVENT_CLICKED, &k);
+    // Inside the frame: children are placed from its inner edge.
+    const int32_t innerW = w - 2 * kKeyBorder, innerH = kSetKeyH - 2 * kKeyBorder;
+    if (detail) {
+        makeLabel(k.obj, &geo_26, kWhite, Align::Center, innerW / 2, innerH / 2 - 4, innerW, title);
+        makeLabel(k.obj, &geo_16, kLineLabel, Align::Center, innerW / 2, innerH / 2 + 24, innerW, detail);
+    } else {
+        makeLabel(k.obj, &geo_26, kWhite, Align::Center, innerW / 2, (innerH + digitHeight(&geo_26)) / 2, innerW,
+                  title);
+    }
+}
+
+void Dashboard::setCelebrationChoice(celebrate::Choice c) {
+    choice_ = c;
+    if (settings_) styleChoices();
+}
+
+void Dashboard::styleChoices() {
+    for (int i = 0; i < static_cast<int>(choiceKeys_.size()); ++i) {
+        lv_obj_t* o = choiceKeys_[i].obj;
+        const bool on = static_cast<int>(choice_) == i;
+        lv_obj_set_style_bg_color(o, rgb(on ? kModeOn : kKey), 0);
+        lv_obj_set_style_bg_color(o, rgb(on ? kModeOn : kKeyPressed), LV_STATE_PRESSED);
+        lv_obj_set_style_border_opa(o, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    updateThemeLine();
+}
+
+void Dashboard::updateSettings(const Model& m) {
+    setText(settingsClock_, m.clock);
+    if (m.dayKey != settingsDayKey_) {
+        settingsDayKey_ = m.dayKey;
+        updateThemeLine();
+    }
+}
+
+// "today: game · tomorrow: garden", or "every day: garden" for one theme.
+void Dashboard::updateThemeLine() {
+    using celebrate::Choice;
+    std::string line;
+    if (choice_ != Choice::Alternate) {
+        line = std::string("every day: ") + themeName(celebrate::themeOfDay(choice_, 0));
+    } else if (settingsDayKey_ <= 0) {
+        line = "garden and game take turns by the date, once the clock is set";
+    } else {
+        const int64_t day = celebrate::dayNumber(settingsDayKey_);
+        line = std::string("today: ") + themeName(celebrate::themeOfDay(choice_, day)) +
+               " · tomorrow: " + themeName(celebrate::themeOfDay(choice_, day + 1));
+    }
+    setText(themeLine_, line);
+}
+
+void Dashboard::onChoiceKey(lv_event_t* e) {
+    // A swipe that started on a key switches the page and chooses nothing.
+    if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_NONE) return;
+    const auto* k = static_cast<const SettingsKey*>(lv_event_get_user_data(e));
+    Dashboard* self = k->self;
+    const auto c = static_cast<celebrate::Choice>(k->index);
+    if (c == self->choice_) return;
+    self->setCelebrationChoice(c);
+    if (self->onChoice_) self->onChoice_(c);
+}
+
+void Dashboard::onPreviewKey(lv_event_t* e) {
+    if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_NONE) return;
+    const auto* k = static_cast<const SettingsKey*>(lv_event_get_user_data(e));
+    if (k->self->onPreview_) k->self->onPreview_(k->index == 0 ? celebrate::Moment::DayStart : celebrate::Moment::Goal);
 }
 
 }  // namespace screen

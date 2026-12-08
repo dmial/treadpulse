@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "celebration.h"
 #include "screen.h"
 #include "screen_demo.h"
 #include "screen_settings.h"
@@ -146,6 +147,45 @@ int main(int argc, char** argv) {
         if (!writeBmp(dir + "/11_remote_" + remoteNames[i] + ".bmp")) return 1;
     }
     dash.setRemoteOpen(false);
+    // The settings page: taking turns on 2026-12-08 (a game day), then always
+    // the garden, then taking turns without a clock.
+    {
+        screen::Model m = screen::demo::scene(0, dailyGoalSeconds(), settings.zones);
+        m.walking = false;
+        const struct {
+            celebrate::Choice choice;
+            int dayKey;
+            const char* name;
+        } pages[] = {{celebrate::Choice::Alternate, 20261208, "alternate"},
+                     {celebrate::Choice::Garden, 20261208, "garden"},
+                     {celebrate::Choice::Alternate, 0, "no_clock"}};
+        for (const auto& pg : pages) {
+            dash.setCelebrationChoice(pg.choice);
+            m.dayKey = pg.dayKey;
+            dash.update(m);
+            dash.showPage(screen::Dashboard::Page::Settings);
+            lv_refr_now(disp);
+            if (!writeBmp(dir + "/12_settings_" + pg.name + ".bmp")) return 1;
+        }
+        dash.setCelebrationChoice(celebrate::Choice::Alternate);
+        dash.showPage(screen::Dashboard::Page::Main);
+    }
+    // The celebrations over a walk: each theme, each moment.
+    {
+        screen::Celebration party;
+        party.build();
+        const char* names[2][2] = {{"garden_morning", "garden_goal"}, {"game_morning", "game_goal"}};
+        for (const auto theme : {celebrate::Theme::Garden, celebrate::Theme::Game}) {
+            for (const auto moment : {celebrate::Moment::DayStart, celebrate::Moment::Goal}) {
+                dash.update(screen::demo::scene(0, dailyGoalSeconds(), settings.zones));
+                party.show(theme, moment, dailyGoalSeconds(), 5.0f);
+                lv_refr_now(disp);
+                const std::string name = names[static_cast<int>(theme)][static_cast<int>(moment)];
+                if (!writeBmp(dir + "/13_party_" + name + ".bmp")) return 1;
+            }
+        }
+        party.hide();
+    }
     dash.message("Connecting to Wi-Fi…", "then uploading walks");
     lv_refr_now(disp);
     return writeBmp(dir + "/9_message.bmp") ? 0 : 1;
