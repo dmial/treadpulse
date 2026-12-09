@@ -100,6 +100,8 @@ celebrate::Watcher partyWatcher;
 // Today's walking as of the last tick, for what the celebrations show.
 uint32_t todaySecondsNow = 0;
 uint32_t todayStepsNow = 0;
+// The statistics page's days as of the last tick, for the garden's bed.
+stats::Window statsNow;
 celebrate::Choice partyChoice = celebrate::Choice::Alternate;
 
 uint32_t nextTickMs = 0;
@@ -364,6 +366,21 @@ void celebrateNow(celebrate::Moment moment, const char* why) {
     facts.goalSeconds = dailyGoalSeconds();
     facts.todaySeconds = todaySecondsNow;
     facts.todaySteps = todayStepsNow;
+    // The garden's bed: the 13 days before today, a flower for each on goal.
+    const std::vector<stats::Day>& days = statsNow.days;
+    if (days.size() >= facts.past.size() + 1) {
+        const size_t first = days.size() - facts.past.size() - 1;
+        for (size_t i = 0; i < facts.past.size(); ++i) {
+            const stats::Day& d = days[first + i];
+            const uint32_t goal = d.goalSeconds ? d.goalSeconds : facts.goalSeconds;
+            facts.past[i].minutes = static_cast<uint16_t>(std::min<uint32_t>(d.walkSeconds / 60, 0xffff));
+            facts.past[i].onGoal = d.walkSeconds > 0 && d.walkSeconds >= goal;
+            facts.past[i].tracked = d.tracked;
+            facts.past[i].weekday = static_cast<uint8_t>(d.weekday);
+        }
+        facts.todayWeekday = static_cast<uint8_t>(days.back().weekday);
+    }
+    facts.streak = statsNow.streakDays;
     sound.play(celebrate::tune(theme, moment));
     party.show(theme, moment, facts, celebrate::showSeconds(theme, moment));
     boardlog::printf("[party] %s, %s: %s\n", theme == celebrate::Theme::Game ? "game" : "garden",
@@ -590,6 +607,7 @@ void tick(uint32_t now) {
         m.stats = stats::lastDays(recentWalks, live, historyStart, epoch, userconfig::kDayResetHour,
                                   dailyGoalSeconds());
         m.stats.streakDays = dayTotals.streak(epoch, live, dailyGoalSeconds());
+        statsNow = m.stats;
     }
     m.columns = history.columns(screen::kChartColumns, screen::kChartMinSpanS);
     m.chartSpanS = history.spanSeconds(screen::kChartMinSpanS);

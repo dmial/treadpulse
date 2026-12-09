@@ -37,7 +37,7 @@ enum : uint8_t {
 constexpr int kRainColors = 7;
 constexpr uint8_t kText = kStarLight;
 
-constexpr int32_t kW = PixelView::kW;
+constexpr int32_t kW = 200, kH = 120;  // the grid at scale 4
 constexpr int32_t kGround = 100;  // the grass's top row
 constexpr float kPi = 3.14159265f;
 
@@ -183,7 +183,7 @@ void world(PixelView& v, float t) {
         v.set(x, kGround + 1, c);
     }
     v.fill(0, kGround + 2, kW, 1, kGrassLine);
-    v.fill(0, kGround + 3, kW, PixelView::kH - kGround - 3, kDirt);
+    v.fill(0, kGround + 3, kW, kH - kGround - 3, kDirt);
     for (const Speck& s : specks()) v.set(s.x, s.y, kDirtDark);
 }
 

@@ -20,6 +20,8 @@ gen() {  # name size lv_font_conv-args...
     shift 2
     $CONV --font "$FONT" --size "$size" --bpp 4 --no-compress --format lvgl \
         --lv-font-name "$name" -o "$OUT/$name.c" "$@"
+    # The header repeats the command: keep the font's folder (a home folder) out of it.
+    sed -i.bak 's#--font [^ ]*/\([^/ ]*\.ttf\)#--font path/to/\1#' "$OUT/$name.c" && rm "$OUT/$name.c.bak"
     echo "$OUT/$name.c"
 }
 
@@ -27,6 +29,7 @@ mkdir -p "$OUT"
 gen geo_16 16 --range "$TEXT"
 gen geo_18 18 --range "$TEXT"
 gen geo_26 26 --range "$TEXT"
+gen geo_40 40 --range "$TEXT"  # the garden's titles
 gen geo_36 36 --symbols "0123456789:/"
 gen geo_44 44 --symbols "0123456789:/."
 gen geo_60 60 --symbols "0123456789.:-"

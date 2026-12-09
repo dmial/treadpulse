@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
         dash.showPage(screen::Dashboard::Page::Main);
     }
     // The celebrations over a walk. The game frame by frame: a few moments of
-    // each picture, as named; the garden's banner for now.
+    // each picture, as named.
     {
         screen::Celebration party;
         party.build();
@@ -201,12 +201,32 @@ int main(int argc, char** argv) {
             lv_refr_now(disp);
             if (!writeBmp(dir + "/13_game_" + f.name + ".bmp")) return 1;
         }
-        for (const auto moment : {celebrate::Moment::DayStart, celebrate::Moment::Goal}) {
+        // The garden's bed: two weeks with a few days off, a short day and
+        // a day before the history began.
+        const uint16_t minutes[] = {0, 0, 130, 95, 128, 0, 150, 160, 124, 40, 126, 138, 121};
+        for (size_t i = 0; i < facts.past.size(); ++i) {
+            facts.past[i] = {minutes[i], minutes[i] >= 120, i > 0, static_cast<uint8_t>((i + 2) % 7)};
+        }
+        facts.todayWeekday = static_cast<uint8_t>((facts.past.size() + 2) % 7);
+        facts.streak = 3;
+        const struct {
+            celebrate::Moment moment;
+            float t;
+            const char* name;
+        } gardenFrames[] = {{celebrate::Moment::DayStart, 0.15f, "start_dissolve"},
+                            {celebrate::Moment::DayStart, 1.0f, "start_seed"},
+                            {celebrate::Moment::DayStart, 1.6f, "start_dirt"},
+                            {celebrate::Moment::DayStart, 3.2f, "start_sprout"},
+                            {celebrate::Moment::Goal, 1.2f, "goal_grow"},
+                            {celebrate::Moment::Goal, 3.0f, "goal_bloom"},
+                            {celebrate::Moment::Goal, 4.2f, "goal_pollen"},
+                            {celebrate::Moment::Goal, 7.3f, "goal_out"}};
+        for (const auto& f : gardenFrames) {
             dash.update(screen::demo::scene(0, dailyGoalSeconds(), settings.zones));
-            party.showFrame(celebrate::Theme::Garden, moment, facts, 5.0f, 1.0f);
+            const celebrate::Theme garden = celebrate::Theme::Garden;
+            party.showFrame(garden, f.moment, facts, celebrate::showSeconds(garden, f.moment), f.t);
             lv_refr_now(disp);
-            const std::string name = moment == celebrate::Moment::DayStart ? "start" : "goal";
-            if (!writeBmp(dir + "/13_garden_" + name + ".bmp")) return 1;
+            if (!writeBmp(dir + "/13_garden_" + f.name + ".bmp")) return 1;
         }
         party.hide();
         lv_refr_now(disp);
