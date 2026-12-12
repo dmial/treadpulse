@@ -30,7 +30,7 @@ A big, glanceable second screen for your treadmill: walking time, a daily goal r
 
 ![The remote drawer over a walk: two walking modes, speed and incline up and down, pause and stop](docs/images/remote.png)
 
-**Swipe sideways for the last two weeks.** One bar for each of the 14 days before today: the striped part is walking without the strap, the dark teal above it a pulse under zone 1 (measured, but not yet a training load), then the pulse zones, with the minutes of zones 2 to 5 inside when they fit. Today is on the ring and joins the page tomorrow. On top, over the same 14 days: your average day in minutes and steps, how many of them reached the goal and how many in a row up to yesterday, and how many minutes of the average day fall into zones 1 to 5, the whole training load.
+**Swipe sideways for the last two weeks.** One bar for each of the 14 days before today: the striped part is walking without the strap, the dark teal above it a pulse under zone 1 (measured, but not yet a training load), then the pulse zones, with the minutes of each zone inside when they fit. Today is on the ring and joins the page tomorrow. On top, over the same 14 days: your average day in minutes and steps, how many of them reached the goal and how many in a row up to yesterday, and how many minutes of the average day fall into zones 1 to 5, the whole training load.
 
 ![The last two weeks: a bar per day split by pulse zone, the average day and the days on goal](docs/images/two-weeks.png)
 

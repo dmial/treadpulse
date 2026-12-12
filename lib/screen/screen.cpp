@@ -2036,7 +2036,7 @@ void Dashboard::drawStats(lv_layer_t* layer) const {
                 drawStripes(layer, x1, top, x2, bottom);
             } else {
                 drawRect(layer, x1, top, x2, bottom, kZoneColor[p.zone]);
-                if (p.zone >= 2) drawPartMinutes(layer, x1, top, x2, bottom, p.seconds / 60);
+                if (p.zone >= 1) drawPartMinutes(layer, x1, top, x2, bottom, p.seconds / 60);
             }
         }
     }
