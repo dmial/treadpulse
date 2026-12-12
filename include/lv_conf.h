@@ -6,8 +6,15 @@
 
 #define LV_COLOR_DEPTH 16
 
-// Plain malloc: on the board, large blocks land in PSRAM by themselves.
+// On the board every LVGL block goes to PSRAM (src/lv_mem_psram.c): with plain
+// malloc each block under 4 KB lands in internal RAM, about 64 KB for the pages,
+// and Wi-Fi then lacks the room to send. The computer-side renderer keeps
+// plain malloc.
+#ifdef ESP_PLATFORM
+#define LV_USE_STDLIB_MALLOC LV_STDLIB_CUSTOM
+#else
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_CLIB
+#endif
 #define LV_USE_STDLIB_STRING LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 
