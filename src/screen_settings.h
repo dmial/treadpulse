@@ -18,7 +18,9 @@ inline screen::Settings screenSettings() {
     s.levelWindowS = userconfig::kPulseLevelMinutes * 60;
     s.stripStartHour = userconfig::kDayStripStartHour;
     s.stripEndHour = userconfig::kDayStripEndHour;
-    for (const userconfig::WalkMode& m : userconfig::kWalkModes) s.modes.push_back({m.speedKmh, m.inclinePct});
+    for (int i = 0; i < screen::kMaxModes; ++i) {
+        s.modes[i] = {userconfig::kWalkModes[i].speedKmh, userconfig::kWalkModes[i].inclinePct};
+    }
     return s;
 }
 

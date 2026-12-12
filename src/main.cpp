@@ -10,6 +10,7 @@
 #include <esp_system.h>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -103,6 +104,12 @@ uint32_t todayStepsNow = 0;
 // The statistics page's days as of the last tick, for the garden's bed.
 stats::Window statsNow;
 celebrate::Choice partyChoice = celebrate::Choice::Alternate;
+// The walking modes, as kept in NVS; the settings page changes them. Saved a
+// few seconds after the last change, not on every tap of a plus or minus.
+screen::Modes walkModes{};
+bool walkModesDirty = false;
+uint32_t walkModesChangedMs = 0;
+constexpr uint32_t kSaveModesAfterMs = 3000;
 
 uint32_t nextTickMs = 0;
 uint32_t lastNetMs = 0;
@@ -141,7 +148,7 @@ bool canWakeNow() { return radioRemote.known() && treadmill.silentMs() >= kAslee
 // "mode 3.7 km/h, 1 %" or "start", for the log.
 std::string tapText(std::optional<int> mode) {
     if (!mode) return "start";
-    const userconfig::WalkMode& m = userconfig::kWalkModes[*mode];
+    const screen::WalkMode& m = walkModes[*mode];
     char text[40];
     snprintf(text, sizeof(text), "mode %.1f km/h, %.0f %%", m.speedKmh, m.inclinePct);
     return text;
@@ -168,7 +175,7 @@ class WakeActions : public wake::WakeStart::Actions {
         ftms::Controller& c = treadmill.control();
         if (mode || !beltMoving) boardlog::printf("[remote] %s\n", tapText(mode).c_str());
         if (mode) {
-            const userconfig::WalkMode& m = userconfig::kWalkModes[*mode];
+            const screen::WalkMode& m = walkModes[*mode];
             c.mode(m.speedKmh, m.inclinePct);
         } else if (!beltMoving) {
             c.start();
@@ -342,6 +349,50 @@ void saveCelebrationChoice(celebrate::Choice c) {
     boardlog::printf("[party] theme: %s\n", c == celebrate::Choice::Alternate ? "alternate"
                                               : c == celebrate::Choice::Garden  ? "garden"
                                                                                  : "game");
+}
+
+// The walking modes from NVS, as last changed on the settings page; the ones
+// in user_config.h until then. Each as speed and incline in tenths.
+screen::Modes loadWalkModes() {
+    screen::Modes modes{};
+    for (int i = 0; i < screen::kMaxModes; ++i) {
+        modes[i] = {userconfig::kWalkModes[i].speedKmh, userconfig::kWalkModes[i].inclinePct};
+    }
+    int16_t raw[2 * screen::kMaxModes];
+    Preferences prefs;
+    prefs.begin("screen", false);
+    // isKey() first: reading a key that is not there logs an error.
+    const size_t len = prefs.isKey("modes") && prefs.getBytesLength("modes") == sizeof(raw)
+                           ? prefs.getBytes("modes", raw, sizeof(raw))
+                           : 0;
+    prefs.end();
+    if (len != sizeof(raw)) return modes;
+    for (int i = 0; i < screen::kMaxModes; ++i) {
+        if (raw[2 * i] <= 0) return modes;  // not ours: keep the first ones
+    }
+    for (int i = 0; i < screen::kMaxModes; ++i) modes[i] = {raw[2 * i] / 10.0f, raw[2 * i + 1] / 10.0f};
+    return modes;
+}
+
+// The modes to NVS, once the plus and minus have rested a few seconds.
+void saveWalkModesIfDue(uint32_t now) {
+    if (!walkModesDirty || now - walkModesChangedMs < kSaveModesAfterMs) return;
+    walkModesDirty = false;
+    int16_t raw[2 * screen::kMaxModes];
+    std::string text;
+    for (int i = 0; i < screen::kMaxModes; ++i) {
+        raw[2 * i] = static_cast<int16_t>(std::lround(walkModes[i].speedKmh * 10.0f));
+        raw[2 * i + 1] = static_cast<int16_t>(std::lround(walkModes[i].inclinePct * 10.0f));
+        char one[32];
+        snprintf(one, sizeof(one), "%s%.1f km/h %.0f %%", i ? ", " : "", walkModes[i].speedKmh,
+                 walkModes[i].inclinePct);
+        text += one;
+    }
+    Preferences prefs;
+    prefs.begin("screen", false);
+    prefs.putBytes("modes", raw, sizeof(raw));
+    prefs.end();
+    boardlog::printf("[modes] %s\n", text.c_str());
 }
 
 int todayKey(int64_t epoch) { return epoch > 0 ? day::dayKey(epoch, userconfig::kDayResetHour) : 0; }
@@ -591,6 +642,10 @@ void tick(uint32_t now) {
     m.canWake = canWakeNow();
     m.waking = wakeStart.active();
     m.wakingMode = wakeStart.active() && wakeStart.mode() ? *wakeStart.mode() : -1;
+    m.speedMinKmh = control.speedRange().min / 100.0f;
+    m.speedMaxKmh = control.speedRange().max / 100.0f;
+    m.inclineMinPct = control.inclineRange().min / 10.0f;
+    m.inclineMaxPct = control.inclineRange().max / 10.0f;
     if (epoch > 0) {
         // The walk in progress counts on the statistics page too, as on the ring.
         archive::Entry liveEntry;
@@ -663,7 +718,7 @@ void onRemoteTap(const screen::RemoteTap& tap) {
     }
     switch (tap.key) {
         case Key::Mode: {
-            const userconfig::WalkMode& mode = userconfig::kWalkModes[tap.mode];
+            const screen::WalkMode& mode = walkModes[tap.mode];
             boardlog::printf("[remote] mode %.1f km/h, %.0f %%\n", mode.speedKmh, mode.inclinePct);
             c.mode(mode.speedKmh, mode.inclinePct);
             break;
@@ -713,6 +768,13 @@ void setup() {
     dash.setTodayInHours(loadTodayInHours());
     dash.onTodayFormatChanged(saveTodayInHours);
     dash.onRemote(onRemoteTap);
+    walkModes = loadWalkModes();
+    dash.setModes(walkModes);
+    dash.onModesChanged([](const screen::Modes& modes) {
+        walkModes = modes;
+        walkModesDirty = true;
+        walkModesChangedMs = millis();
+    });
     partyChoice = loadCelebrationChoice();
     dash.setCelebrationChoice(partyChoice);
     dash.onCelebrationChoice(saveCelebrationChoice);
@@ -779,6 +841,7 @@ void loop() {
     }
 
     tick(now);
+    saveWalkModesIfDue(now);
     maybeNetSession(now);
     boardlog::flush();
 }

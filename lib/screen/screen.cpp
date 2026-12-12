@@ -12,6 +12,7 @@ LV_FONT_DECLARE(geo_16)
 LV_FONT_DECLARE(geo_18)
 LV_FONT_DECLARE(geo_26)
 LV_FONT_DECLARE(geo_36)
+LV_FONT_DECLARE(geo_40)
 LV_FONT_DECLARE(geo_44)
 LV_FONT_DECLARE(geo_60)
 LV_FONT_DECLARE(geo_80)
@@ -176,7 +177,6 @@ constexpr int32_t kKeyRadius = 14;
 // insides do not move when the frame shows.
 constexpr int32_t kKeyBorder = 3;
 constexpr int32_t kIconSize = 40, kIconGap = 12;  // an icon, and its gap to the text
-constexpr int32_t kModeGap = 18, kPercentGap = 4;  // a mode's speed to its incline, incline to "%"
 // The open drawer underlines speed and incline, the numbers it changes.
 constexpr int32_t kMarkY = 124, kMarkH = 4, kSpeedMarkW = 96, kInclineMarkW = 136;
 // A tap on speed or incline (or their captions) opens and closes the drawer.
@@ -185,6 +185,24 @@ constexpr int32_t kNumbersTapTop = 36;
 constexpr uint32_t kRemoteHideMs = 6000;
 // A mode is the one the belt runs in within these.
 constexpr float kModeSpeedSlack = 0.05f, kModeInclineSlack = 0.5f;
+// The remote's four modes in two columns of keys, in the modes' order. On
+// them and on the start keys a mode's speed over its incline, this far apart
+// (digit to digit).
+constexpr int32_t kModeKeyGap = 14, kModeKeyW = (kModesW - kModeKeyGap) / 2;
+constexpr int32_t kKeyFaceGap = 12;
+
+// The start keys, while no walk goes on: two by two in the drawer's rows, from
+// under the speed to the right edge. Behind them it is opaque from the chart's
+// left edge on, so nothing of the chart shows.
+constexpr int32_t kStartX = kChartX - 12, kStartKeysX = kSpeedKeysX, kStartGap = 14;
+constexpr int32_t kStartKeyW = (kWidth - 20 - kStartKeysX - kStartGap) / 2;
+// A start key's triangle, as tall as the speed and incline beside it, its
+// corners rounded.
+constexpr int32_t kStartPlayGap = 18, kPlayRound = 4;
+constexpr uint32_t kPlayInk = 0xd1d5db;
+// A start key tapped stays lit at least this long, until the start shows as
+// on its way (the treadmill waking, or counting down), then until the belt moves.
+constexpr uint32_t kStartTapLitMs = 2500;
 
 // Where a moment of the day falls on the strip, clamped to its ends.
 int32_t stripX(int sec, int startSec, int endSec) {
@@ -563,6 +581,7 @@ void Dashboard::build() {
     buildNumbers();
     buildChart();
     buildDay();
+    buildStart();   // over the chart
     buildRemote();  // last: over everything on the dashboard
 
     buildStats();
@@ -777,10 +796,12 @@ void Dashboard::update(const Model& m) {
     wasMoving_ = m.beltMoving;
     if (covered_) return;
     loadPage();
+    startShown_ = !m.walking;
     updateStatus(m);
     updateRing(m);
     updateNumbers(m);
     updateRemote(m);
+    updateStart(m);
     updateChart(m);
     updateDay(m);
     updateStats(m);
@@ -1249,13 +1270,14 @@ int Dashboard::zoneNow(const Model& m) const {
 // once the walk has reached them. One look, one meaning: gray is "no signal",
 // dim is "not the zone the pulse is in now" (all of them at rest). The times
 // count with the treadmill and the strap both on, so they are gray without
-// either, and gray once the walk is finished, as its chart is.
+// either, and gray once the walk is finished, as its chart is. Hidden with the
+// chart while the start keys take its place.
 void Dashboard::updateZoneTimes(const Model& m) {
     const bool counting = m.walking && m.pulseUp && m.bpm > 0 && m.treadmillUp;
     const int zone = zoneNow(m);
     for (int z = 1; z <= pulse::kZoneCount; ++z) {
         lv_obj_t* label = zoneTimes_[z - 1];
-        setVisible(label, z == 1 || m.walkZoneSeconds[z] > 0 || (counting && z == zone));
+        setVisible(label, !startShown_ && (z == 1 || m.walkZoneSeconds[z] > 0 || (counting && z == zone)));
         setText(label, minutesSeconds(m.walkZoneSeconds[z]));
         setTextColor(label, !counting ? kOff : z == zone ? kZoneColor[z] : dimmed(kZoneColor[z]));
     }
@@ -1709,19 +1731,24 @@ void Dashboard::buildRemote() {
     lv_obj_add_event_cb(remote_, onRemoteTouch, LV_EVENT_PRESSED, this);
 
     using Key = RemoteTap::Key;
+    // Placed in the drawer, from its top.
+    const int32_t row1 = kRemoteRow1 - kRemoteTop, row2 = kRemoteRow2 - kRemoteTop, h = kRemoteRowH;
     for (int i = 0; i < kMaxModes; ++i) {
-        makeRemoteButton(i, kModesX, i == 0 ? kRemoteRow1 : kRemoteRow2, kModesW, RemoteTap{Key::Mode, i},
-                         Icon::None, nullptr);
+        makeRemoteButton(buttons_[i], remote_, kModesX + (i % 2) * (kModeKeyW + kModeKeyGap), i < 2 ? row1 : row2,
+                         kModeKeyW, h, RemoteTap{Key::Mode, i}, Icon::None, nullptr);
     }
-    makeRemoteButton(kSpeedUp, kSpeedKeysX, kRemoteRow1, kSpeedKeysW, RemoteTap{Key::SpeedUp}, Icon::Plus, nullptr);
-    makeRemoteButton(kSpeedDown, kSpeedKeysX, kRemoteRow2, kSpeedKeysW, RemoteTap{Key::SpeedDown}, Icon::Minus,
-                     nullptr);
-    makeRemoteButton(kInclineUp, kInclineKeysX, kRemoteRow1, kInclineKeysW, RemoteTap{Key::InclineUp}, Icon::Plus,
-                     nullptr);
-    makeRemoteButton(kInclineDown, kInclineKeysX, kRemoteRow2, kInclineKeysW, RemoteTap{Key::InclineDown},
+    makeRemoteButton(buttons_[kSpeedUp], remote_, kSpeedKeysX, row1, kSpeedKeysW, h, RemoteTap{Key::SpeedUp},
+                     Icon::Plus, nullptr);
+    makeRemoteButton(buttons_[kSpeedDown], remote_, kSpeedKeysX, row2, kSpeedKeysW, h, RemoteTap{Key::SpeedDown},
                      Icon::Minus, nullptr);
-    makeRemoteButton(kPauseKey, kActionsX, kRemoteRow1, kActionsW, RemoteTap{Key::Pause}, Icon::Pause, "pause");
-    makeRemoteButton(kStopKey, kActionsX, kRemoteRow2, kActionsW, RemoteTap{Key::Stop}, Icon::Stop, "stop");
+    makeRemoteButton(buttons_[kInclineUp], remote_, kInclineKeysX, row1, kInclineKeysW, h,
+                     RemoteTap{Key::InclineUp}, Icon::Plus, nullptr);
+    makeRemoteButton(buttons_[kInclineDown], remote_, kInclineKeysX, row2, kInclineKeysW, h,
+                     RemoteTap{Key::InclineDown}, Icon::Minus, nullptr);
+    makeRemoteButton(buttons_[kPauseKey], remote_, kActionsX, row1, kActionsW, h, RemoteTap{Key::Pause},
+                     Icon::Pause, "pause");
+    makeRemoteButton(buttons_[kStopKey], remote_, kActionsX, row2, kActionsW, h, RemoteTap{Key::Stop}, Icon::Stop,
+                     "stop");
     for (RemoteButton& b : buttons_) styleButton(b, false, kLookKey);
 
     remoteTimer_ = lv_timer_create(onRemoteTimer, kRemoteHideMs, this);
@@ -1729,17 +1756,39 @@ void Dashboard::buildRemote() {
     setRemoteOpen(false);
 }
 
-void Dashboard::makeRemoteButton(int i, int32_t x, int32_t y, int32_t w, RemoteTap tap, Icon icon,
-                                 const char* text) {
-    RemoteButton& b = buttons_[i];
+// The start keys: a mode's each, in the drawer's rows over the chart, hidden
+// while a walk goes on.
+void Dashboard::buildStart() {
+    // Opaque over the chart and its labels, and it takes the taps between its keys.
+    start_ = lv_obj_create(dash_);
+    lv_obj_remove_style_all(start_);
+    lv_obj_remove_flag(start_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(start_, kStartX, kRemoteTop);
+    lv_obj_set_size(start_, kWidth - kStartX, kRemoteBottom - kRemoteTop);
+    setBg(start_, kBg, LV_OPA_COVER);
+    for (int i = 0; i < kMaxModes; ++i) {
+        RemoteButton& b = startKeys_[i];
+        b.startKey = true;
+        makeRemoteButton(b, start_, kStartKeysX - kStartX + (i % 2) * (kStartKeyW + kStartGap),
+                         (i < 2 ? kRemoteRow1 : kRemoteRow2) - kRemoteTop, kStartKeyW, kRemoteRowH,
+                         RemoteTap{RemoteTap::Key::Mode, i}, Icon::Start, nullptr);
+        styleButton(b, false, kLookKey);
+    }
+    setVisible(start_, false);
+}
+
+// A button at (x, y) in `parent`: an icon, an icon and its text, or a mode
+// (speed over incline; a start key's with its triangle beside them).
+void Dashboard::makeRemoteButton(RemoteButton& b, lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h,
+                                 RemoteTap tap, Icon icon, const char* text) {
     b.self = this;
     b.tap = tap;
     b.icon = icon;
-    b.obj = lv_obj_create(remote_);
+    b.obj = lv_obj_create(parent);
     lv_obj_remove_style_all(b.obj);
     lv_obj_remove_flag(b.obj, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(b.obj, x, y - kRemoteTop);
-    lv_obj_set_size(b.obj, w, kRemoteRowH);
+    lv_obj_set_pos(b.obj, x, y);
+    lv_obj_set_size(b.obj, w, h);
     lv_obj_set_style_radius(b.obj, kKeyRadius, 0);
     lv_obj_set_style_bg_opa(b.obj, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(b.obj, kKeyBorder, 0);
@@ -1748,45 +1797,116 @@ void Dashboard::makeRemoteButton(int i, int32_t x, int32_t y, int32_t w, RemoteT
     lv_obj_add_event_cb(b.obj, onRemoteButton, LV_EVENT_CLICKED, &b);
     lv_obj_add_event_cb(b.obj, onRemoteTouch, LV_EVENT_PRESSED, this);
 
-    // Inside the frame: children are placed from its inner edge.
-    const int32_t innerW = w - 2 * kKeyBorder, innerH = kRemoteRowH - 2 * kKeyBorder;
-    if (icon != Icon::None) {
-        b.iconBox = makeBox(b.obj);
-        lv_obj_set_size(b.iconBox, kIconSize, kIconSize);
-        lv_obj_add_event_cb(b.iconBox, onDrawIcon, LV_EVENT_DRAW_MAIN, &b);
-        if (text) b.text = makeLabel(b.obj, &geo_26, kWhite, Align::Left, 0, 0, 10, text);
-        layoutIconAndText(b);
+    if (tap.key == RemoteTap::Key::Mode) {
+        const bool start = icon == Icon::Start;
+        if (start) {
+            b.iconBox = makeBox(b.obj);
+            lv_obj_add_event_cb(b.iconBox, onDrawIcon, LV_EVENT_DRAW_MAIN, &b);
+        }
+        makeModeFace(b.face, b.obj, &geo_40, kKeyFaceGap);
+        setModeFace(b.face, modes_[tap.mode]);
+        layoutModeKey(b);
         return;
     }
-
-    // A mode: its speed and incline as on the top row, "%" small.
-    if (i >= static_cast<int>(s_.modes.size())) {
-        setVisible(b.obj, false);
-        return;
-    }
-    const WalkMode& mode = s_.modes[i];
-    const std::string speed = oneDecimal(mode.speedKmh), incline = modeIncline(mode.inclinePct);
-    const int32_t sw = textWidth(speed.c_str(), &geo_44), iw = textWidth(incline.c_str(), &geo_44);
-    const int32_t pw = textWidth("%", &geo_18);
-    const int32_t left = (innerW - (sw + kModeGap + iw + kPercentGap + pw)) / 2;
-    const int32_t baseline = (innerH + digitHeight(&geo_44)) / 2;
-    b.speed = makeLabel(b.obj, &geo_44, kSpeed, Align::Left, left, baseline, sw + 4, speed.c_str());
-    b.incline = makeLabel(b.obj, &geo_44, kIncline, Align::Left, left + sw + kModeGap, baseline, iw + 4,
-                          incline.c_str());
-    b.percent = makeLabel(b.obj, &geo_18, kLineLabel, Align::Left, left + sw + kModeGap + iw + kPercentGap,
-                          baseline, pw + 4, "%");
+    b.iconBox = makeBox(b.obj);
+    lv_obj_set_size(b.iconBox, kIconSize, kIconSize);
+    lv_obj_add_event_cb(b.iconBox, onDrawIcon, LV_EVENT_DRAW_MAIN, &b);
+    if (text) b.text = makeLabel(b.obj, &geo_26, kWhite, Align::Left, 0, 0, 10, text);
+    layoutIconAndText(b);
 }
 
 // An icon alone in the middle, or an icon and its text centred together.
+// Inside the frame: children are placed from its inner edge.
 void Dashboard::layoutIconAndText(RemoteButton& b) {
     const int32_t innerW = lv_obj_get_style_width(b.obj, LV_PART_MAIN) - 2 * kKeyBorder;
-    const int32_t innerH = kRemoteRowH - 2 * kKeyBorder;
+    const int32_t innerH = lv_obj_get_style_height(b.obj, LV_PART_MAIN) - 2 * kKeyBorder;
     const int32_t tw = b.text ? textWidth(lv_label_get_text(b.text), &geo_26) : 0;
     const int32_t left = (innerW - (kIconSize + (b.text ? kIconGap + tw : 0))) / 2;
     lv_obj_set_pos(b.iconBox, left, (innerH - kIconSize) / 2);
     if (b.text) {
         place(b.text, Align::Left, left + kIconSize + kIconGap, (innerH + digitHeight(&geo_26)) / 2, tw + 4);
     }
+}
+
+void Dashboard::makeModeFace(ModeFace& f, lv_obj_t* parent, const lv_font_t* font, int32_t lineGap) {
+    f.font = font;
+    f.lineGap = lineGap;
+    f.speed = makeLabel(parent, font, kSpeed, Align::Left, 0, 0, 10);
+    f.speedUnit = makeLabel(parent, &geo_16, kLineLabel, Align::Left, 0, 0, 10, "km/h");
+    f.incline = makeLabel(parent, font, kIncline, Align::Left, 0, 0, 10);
+    f.inclineUnit = makeLabel(parent, &geo_16, kLineLabel, Align::Left, 0, 0, 10, "%");
+}
+
+// The wider of its two lines.
+int32_t Dashboard::modeFaceWidth(const ModeFace& f) {
+    auto line = [&](lv_obj_t* digits, lv_obj_t* unit) {
+        return textWidth(lv_label_get_text(digits), f.font) + kUnitGap + textWidth(lv_label_get_text(unit), &geo_16);
+    };
+    return std::max(line(f.speed, f.speedUnit), line(f.incline, f.inclineUnit));
+}
+
+// The two lines from `left`, their digits' ink in the middle of `innerH`.
+void Dashboard::placeModeFace(ModeFace& f, int32_t left, int32_t innerH) {
+    const int32_t digitH = digitHeight(f.font);
+    const int32_t first = (innerH - (2 * digitH + f.lineGap)) / 2 + digitH;
+    auto line = [&](lv_obj_t* digits, lv_obj_t* unit, int32_t baseline) {
+        const int32_t dw = textWidth(lv_label_get_text(digits), f.font);
+        place(digits, Align::Left, left, baseline, dw + 4);
+        place(unit, Align::Left, left + dw + kUnitGap, baseline, textWidth(lv_label_get_text(unit), &geo_16) + 4);
+    };
+    line(f.speed, f.speedUnit, first);
+    line(f.incline, f.inclineUnit, first + f.lineGap + digitH);
+}
+
+void Dashboard::setModeFace(ModeFace& f, const WalkMode& m) {
+    setText(f.speed, oneDecimal(m.speedKmh));
+    setText(f.incline, modeIncline(m.inclinePct));
+}
+
+void Dashboard::colorModeFace(ModeFace& f, bool enabled) {
+    setTextColor(f.speed, enabled ? kSpeed : kOff);
+    setTextColor(f.incline, enabled ? kIncline : kOff);
+    setTextColor(f.speedUnit, enabled ? kLineLabel : kOff);
+    setTextColor(f.inclineUnit, enabled ? kLineLabel : kOff);
+}
+
+// A mode's key: speed and incline centred; on a start key the triangle and
+// they are centred together, the triangle as tall as their two lines.
+void Dashboard::layoutModeKey(RemoteButton& b) {
+    const int32_t innerW = lv_obj_get_style_width(b.obj, LV_PART_MAIN) - 2 * kKeyBorder;
+    const int32_t innerH = lv_obj_get_style_height(b.obj, LV_PART_MAIN) - 2 * kKeyBorder;
+    const int32_t faceW = modeFaceWidth(b.face);
+    if (!b.iconBox) {
+        placeModeFace(b.face, (innerW - faceW) / 2, innerH);
+        return;
+    }
+    const int32_t h = 2 * digitHeight(b.face.font) + b.face.lineGap, w = h * 3 / 5;
+    const int32_t left = (innerW - (w + kStartPlayGap + faceW)) / 2;
+    lv_obj_set_size(b.iconBox, w, h);
+    lv_obj_set_pos(b.iconBox, left, (innerH - h) / 2);
+    placeModeFace(b.face, left + w + kStartPlayGap, innerH);
+}
+
+void Dashboard::setModes(const Modes& modes) {
+    modes_ = modes;
+    showModes();
+}
+
+// Every key of a mode anew, after the modes changed.
+void Dashboard::showModes() {
+    if (!settings_) return;  // before build(): the keys are made with the modes
+    for (int i = 0; i < kMaxModes; ++i) {
+        for (RemoteButton* b : {&buttons_[i], &startKeys_[i]}) {
+            setModeFace(b->face, modes_[i]);
+            layoutModeKey(*b);
+        }
+        SettingsKey& k = modeKeys_[i];
+        setModeFace(k.face, modes_[i]);
+        const int32_t innerW = lv_obj_get_style_width(k.obj, LV_PART_MAIN) - 2 * kKeyBorder;
+        const int32_t innerH = lv_obj_get_style_height(k.obj, LV_PART_MAIN) - 2 * kKeyBorder;
+        placeModeFace(k.face, (innerW - modeFaceWidth(k.face)) / 2, innerH);
+    }
+    updateEditor();
 }
 
 // The colors for a button: plain, the mode the belt runs in, stop, resume; a
@@ -1819,9 +1939,7 @@ void Dashboard::styleButton(RemoteButton& b, bool enabled, int look) {
     lv_obj_set_style_border_opa(b.obj, enabled && look == kLookModeOn ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     b.ink = enabled ? kWhite : kOff;
     if (b.text) setTextColor(b.text, b.ink);
-    if (b.speed) setTextColor(b.speed, enabled ? kSpeed : kOff);
-    if (b.incline) setTextColor(b.incline, enabled ? kIncline : kOff);
-    if (b.percent) setTextColor(b.percent, enabled ? kLineLabel : kOff);
+    if (b.face.speed) colorModeFace(b.face, enabled);
     if (b.iconBox) lv_obj_invalidate(b.iconBox);
 }
 
@@ -1838,8 +1956,8 @@ void Dashboard::updateRemote(const Model& m) {
     const bool asleep = !m.treadmillUp && m.canWake;
     wakeKeys_ = asleep || m.waking;
 
-    for (int i = 0; i < kMaxModes && i < static_cast<int>(s_.modes.size()); ++i) {
-        const WalkMode& mode = s_.modes[i];
+    for (int i = 0; i < kMaxModes; ++i) {
+        const WalkMode& mode = modes_[i];
         const bool on = moving && std::fabs(m.speedKmh - mode.speedKmh) < kModeSpeedSlack &&
                         std::fabs(m.inclinePct - mode.inclinePct) < kModeInclineSlack;
         const bool waitedFor = m.waking && m.wakingMode == i;
@@ -1884,6 +2002,25 @@ void Dashboard::updateRemote(const Model& m) {
     setBg(inclineMark_, m.treadmillUp ? kIncline : kOff, LV_OPA_COVER);
 }
 
+// The start keys while no walk goes on, enabled as the drawer's modes. The key
+// tapped is lit as on its way until the belt moves (the walk starts and they
+// go), or the start is dropped.
+void Dashboard::updateStart(const Model& m) {
+    setVisible(start_, startShown_);
+    const bool control = m.treadmillUp && m.canControl;
+    if (m.walking || (startTapped_ >= 0 && !m.waking && !(control && m.starting) &&
+                      lv_tick_elaps(startTapMs_) > kStartTapLitMs)) {
+        startTapped_ = -1;
+    }
+    if (!startShown_) return;
+    const bool ready = control && m.canStart;
+    const bool enabled = wakeKeys_ || (ready && (m.canSetSpeed || m.canSetIncline));
+    for (int i = 0; i < kMaxModes; ++i) {
+        const bool lit = m.waking ? m.wakingMode == i : startTapped_ == i;
+        styleButton(startKeys_[i], enabled || lit, lit ? kLookModeOn : kLookKey);
+    }
+}
+
 void Dashboard::setRemoteOpen(bool open) {
     remoteOpen_ = open;
     setVisible(remote_, open);
@@ -1921,6 +2058,14 @@ void Dashboard::onRemoteButton(lv_event_t* e) {
     if (!b->enabled) return;
     const RemoteTap tap = b->tap;
     if (self->onRemote_) self->onRemote_(tap);
+    if (b->startKey) {  // lit at once, not at the next update()
+        self->startTapped_ = tap.mode;
+        self->startTapMs_ = lv_tick_get();
+        for (int i = 0; i < kMaxModes; ++i) {
+            RemoteButton& k = self->startKeys_[i];
+            self->styleButton(k, k.enabled || i == tap.mode, i == tap.mode ? kLookModeOn : kLookKey);
+        }
+    }
     // A mode, start, resume or stop is the last tap for now: the dashboard
     // comes back. Not after a start or mode that wakes the treadmill: the
     // drawer shows it waiting until the treadmill takes commands.
@@ -1940,12 +2085,17 @@ void Dashboard::onRemoteTimer(lv_timer_t* t) {
 
 void Dashboard::onDrawIcon(lv_event_t* e) {
     const auto* b = static_cast<const RemoteButton*>(lv_event_get_user_data(e));
-    lv_layer_t* layer = lv_event_get_layer(e);
     lv_area_t a;
     lv_obj_get_coords(b->iconBox, &a);
+    const uint32_t c = b->icon == Icon::Start ? (b->enabled ? kPlayInk : kOff) : b->ink;
+    drawIcon(lv_event_get_layer(e), b->icon, a, c);
+}
+
+// An icon in its box `a`: plus, minus, pause, play and stop in the middle at
+// their own size; a start key's triangle fills the box.
+void Dashboard::drawIcon(lv_layer_t* layer, Icon icon, const lv_area_t& a, uint32_t c) {
     const int32_t cx = (a.x1 + a.x2 + 1) / 2, cy = (a.y1 + a.y2 + 1) / 2;
-    const uint32_t c = b->ink;
-    switch (b->icon) {
+    switch (icon) {
         case Icon::Plus:
             drawRect(layer, cx - 3, cy - 18, cx + 2, cy + 17, c, LV_OPA_COVER, 3);
             drawRect(layer, cx - 18, cy - 3, cx + 17, cy + 2, c, LV_OPA_COVER, 3);
@@ -1966,6 +2116,21 @@ void Dashboard::onDrawIcon(lv_event_t* e) {
             d.p[1] = point(cx - 11, cy + 17);
             d.p[2] = point(cx + 16, cy);
             lv_draw_triangle(layer, &d);
+            break;
+        }
+        case Icon::Start: {
+            // The corners rounded: a triangle `r` inside the box, its edges
+            // traced 2r wide with round ends.
+            const int32_t r = std::max<int32_t>(1, std::min<int32_t>(kPlayRound, (a.y2 - a.y1) / 8));
+            const lv_point_precise_t p[3] = {point(a.x1 + r, a.y1 + r), point(a.x1 + r, a.y2 - r),
+                                             point(a.x2 - r, (a.y1 + a.y2) / 2.0f)};
+            lv_draw_triangle_dsc_t d;
+            lv_draw_triangle_dsc_init(&d);
+            d.color = rgb(c);
+            d.opa = LV_OPA_COVER;
+            for (int i = 0; i < 3; ++i) d.p[i] = p[i];
+            lv_draw_triangle(layer, &d);
+            for (int i = 0; i < 3; ++i) drawPolyline(layer, {p[i], p[(i + 1) % 3]}, c, 2 * r);
             break;
         }
         case Icon::Stop:
@@ -2161,15 +2326,23 @@ void Dashboard::drawDay(lv_layer_t* layer) const {
 
 namespace {
 
-// The settings page: the celebrations' theme in three keys, a line on what
-// today and tomorrow get, then two keys that play them now. Keys as on the
-// remote: the one chosen framed in white.
-constexpr int32_t kSetX = 32, kSetW = kWidth - 2 * kSetX;
-constexpr int32_t kSetTitleBaseline = 80, kSetCaptionBaseline = 110;
-constexpr int32_t kSetKeyH = 104, kSetGap = 14;
-constexpr int32_t kChoiceTop = 136, kChoiceW = (kSetW - 2 * kSetGap) / 3;
-constexpr int32_t kThemeLineBaseline = kChoiceTop + kSetKeyH + 36;
-constexpr int32_t kPreviewTop = 330, kPreviewW = (kSetW - kSetGap) / 2;
+// The settings page in two columns. On the left the walking modes: their four
+// keys as on the remote, the one picked framed in white, and under them its
+// speed and its incline, each between a minus and a plus. On the right the
+// celebrations: the theme in three keys, a line on what today and tomorrow
+// get, then two keys that play them now.
+constexpr int32_t kSetX = 32, kSetColW = 360, kSetRightX = 424, kSetRightW = kWidth - kSetX - kSetRightX;
+constexpr int32_t kSetTitleBaseline = 64;
+constexpr int32_t kSetTop = 82, kSetGap = 10;
+constexpr int32_t kSetModeW = (kSetColW - kSetGap) / 2, kSetModeH = 80, kSetModeFaceGap = 10;
+// The picked mode's plus and minus, on a panel of their own
+constexpr int32_t kEditTop = kSetTop + 2 * kSetModeH + kSetGap + 14, kEditBottom = 418;
+constexpr int32_t kEditPad = 10, kEditRowGap = 8, kStepW = 68, kStepH = 64;
+constexpr uint32_t kPanel = kDayTrack;
+constexpr int32_t kChoiceH = 62, kChoiceGap = 8, kChoicePad = 18;
+constexpr int32_t kThemeLineBaseline = 324;
+constexpr int32_t kPreviewH = 66, kPreviewTop = kEditBottom - kPreviewH, kPreviewW = (kSetRightW - kSetGap) / 2;
+constexpr int32_t kPreviewIconW = 14, kPreviewIconH = 20, kPreviewIconGap = 10;
 
 struct KeyText {
     const char* title;
@@ -2178,7 +2351,7 @@ struct KeyText {
 // In the order of celebrate::Choice.
 constexpr KeyText kChoiceText[] = {
     {"Alternate", "garden, then game"}, {"Garden", "a flower a day"}, {"Game", "a level a day"}};
-constexpr const char* kPreviewText[] = {"Show the day's start", "Show the goal"};
+constexpr const char* kPreviewText[] = {"day's start", "goal"};
 
 const char* themeName(celebrate::Theme t) { return t == celebrate::Theme::Garden ? "garden" : "game"; }
 
@@ -2187,30 +2360,71 @@ const char* themeName(celebrate::Theme t) { return t == celebrate::Theme::Garden
 void Dashboard::buildSettings() {
     settings_ = makeScreen();
     settingsClock_ = makeLabel(settings_, &geo_18, kMuted, Align::Center, kWidth / 2, kStatusBaseline, 120);
-    makeLabel(settings_, &geo_26, kWhite, Align::Left, kSetX, kSetTitleBaseline, kSetW, "Celebrations");
-    makeLabel(settings_, &geo_18, kMuted, Align::Left, kSetX, kSetCaptionBaseline, kSetW,
-              "a greeting at the first walk of the day, a party at the goal");
-    for (int i = 0; i < static_cast<int>(choiceKeys_.size()); ++i) {
-        makeSettingsKey(choiceKeys_[i], i, kSetX + i * (kChoiceW + kSetGap), kChoiceTop, kChoiceW,
-                        kChoiceText[i].title, kChoiceText[i].detail, onChoiceKey);
+    makeLabel(settings_, &geo_26, kWhite, Align::Left, kSetX, kSetTitleBaseline, kSetColW, "Walking modes");
+    makeLabel(settings_, &geo_26, kWhite, Align::Left, kSetRightX, kSetTitleBaseline, kSetRightW, "Celebrations");
+
+    for (int i = 0; i < kMaxModes; ++i) {
+        SettingsKey& k = modeKeys_[i];
+        makeSettingsKey(k, i, kSetX + (i % 2) * (kSetModeW + kSetGap), kSetTop + (i / 2) * (kSetModeH + kSetGap),
+                        kSetModeW, kSetModeH, onModeKey);
+        makeModeFace(k.face, k.obj, &geo_26, kSetModeFaceGap);
     }
-    themeLine_ = makeLabel(settings_, &geo_18, kLineLabel, Align::Left, kSetX, kThemeLineBaseline, kSetW);
+    lv_obj_t* panel = makeBox(settings_);
+    lv_obj_set_pos(panel, kSetX, kEditTop);
+    lv_obj_set_size(panel, kSetColW, kEditBottom - kEditTop);
+    lv_obj_set_style_radius(panel, kKeyRadius, 0);
+    setBg(panel, kPanel, LV_OPA_COVER);
+    for (int row = 0; row < 2; ++row) {
+        const int32_t top = kEditTop + kEditPad + row * (kStepH + kEditRowGap);
+        for (int more = 0; more < 2; ++more) {
+            SettingsKey& k = stepKeys_[row * 2 + more];
+            const int32_t x = more ? kSetX + kSetColW - kEditPad - kStepW : kSetX + kEditPad;
+            makeSettingsKey(k, row * 2 + more, x, top, kStepW, kStepH, onStepKey);
+            const int32_t innerW = kStepW - 2 * kKeyBorder, innerH = kStepH - 2 * kKeyBorder;
+            addSettingsIcon(k, more ? Icon::Plus : Icon::Minus, (innerW - kIconSize) / 2, (innerH - kIconSize) / 2,
+                            kIconSize, kIconSize);
+        }
+        lv_obj_t** value = row == 0 ? editSpeed_ : editIncline_;
+        value[0] = makeLabel(settings_, &geo_44, row == 0 ? kSpeed : kIncline, Align::Left, 0, 0, 10);
+        value[1] = makeLabel(settings_, &geo_16, kLineLabel, Align::Left, 0, 0, 10, row == 0 ? "km/h" : "%");
+    }
+
+    for (int i = 0; i < static_cast<int>(choiceKeys_.size()); ++i) {
+        SettingsKey& k = choiceKeys_[i];
+        makeSettingsKey(k, i, kSetRightX, kSetTop + i * (kChoiceH + kChoiceGap), kSetRightW, kChoiceH, onChoiceKey);
+        const int32_t innerW = kSetRightW - 2 * kKeyBorder, innerH = kChoiceH - 2 * kKeyBorder;
+        const int32_t baseline = (innerH + digitHeight(&geo_26)) / 2;
+        makeLabel(k.obj, &geo_26, kWhite, Align::Left, kChoicePad, baseline, innerW / 2, kChoiceText[i].title);
+        makeLabel(k.obj, &geo_16, kLineLabel, Align::Right, innerW - kChoicePad, baseline, innerW / 2,
+                  kChoiceText[i].detail);
+    }
+    themeLine_ = makeLabel(settings_, &geo_18, kLineLabel, Align::Left, kSetRightX, kThemeLineBaseline, kSetRightW);
     for (int i = 0; i < static_cast<int>(previewKeys_.size()); ++i) {
-        makeSettingsKey(previewKeys_[i], i, kSetX + i * (kPreviewW + kSetGap), kPreviewTop, kPreviewW,
-                        kPreviewText[i], nullptr, onPreviewKey);
+        SettingsKey& k = previewKeys_[i];
+        makeSettingsKey(k, i, kSetRightX + i * (kPreviewW + kSetGap), kPreviewTop, kPreviewW, kPreviewH,
+                        onPreviewKey);
+        const int32_t innerW = kPreviewW - 2 * kKeyBorder, innerH = kPreviewH - 2 * kKeyBorder;
+        const int32_t tw = textWidth(kPreviewText[i], &geo_18);
+        const int32_t left = (innerW - (kPreviewIconW + kPreviewIconGap + tw)) / 2;
+        addSettingsIcon(k, Icon::Start, left, (innerH - kPreviewIconH) / 2, kPreviewIconW, kPreviewIconH);
+        makeLabel(k.obj, &geo_18, kWhite, Align::Left, left + kPreviewIconW + kPreviewIconGap,
+                  (innerH + digitHeight(&geo_18)) / 2, tw + 4, kPreviewText[i]);
     }
     styleChoices();
+    styleModeKeys();
+    showModes();
 }
 
-void Dashboard::makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y, int32_t w, const char* title,
-                                const char* detail, lv_event_cb_t onTap) {
+// A key, empty: what it shows goes in after.
+void Dashboard::makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y, int32_t w, int32_t h,
+                                lv_event_cb_t onTap) {
     k.self = this;
     k.index = index;
     k.obj = lv_obj_create(settings_);
     lv_obj_remove_style_all(k.obj);
     lv_obj_remove_flag(k.obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_pos(k.obj, x, y);
-    lv_obj_set_size(k.obj, w, kSetKeyH);
+    lv_obj_set_size(k.obj, w, h);
     lv_obj_set_style_radius(k.obj, kKeyRadius, 0);
     lv_obj_set_style_bg_opa(k.obj, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(k.obj, rgb(kKey), 0);
@@ -2219,15 +2433,83 @@ void Dashboard::makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y,
     lv_obj_set_style_border_color(k.obj, rgb(kWhite), 0);
     lv_obj_set_style_border_opa(k.obj, LV_OPA_TRANSP, 0);
     lv_obj_add_event_cb(k.obj, onTap, LV_EVENT_CLICKED, &k);
-    // Inside the frame: children are placed from its inner edge.
-    const int32_t innerW = w - 2 * kKeyBorder, innerH = kSetKeyH - 2 * kKeyBorder;
-    if (detail) {
-        makeLabel(k.obj, &geo_26, kWhite, Align::Center, innerW / 2, innerH / 2 - 4, innerW, title);
-        makeLabel(k.obj, &geo_16, kLineLabel, Align::Center, innerW / 2, innerH / 2 + 24, innerW, detail);
-    } else {
-        makeLabel(k.obj, &geo_26, kWhite, Align::Center, innerW / 2, (innerH + digitHeight(&geo_26)) / 2, innerW,
-                  title);
+}
+
+// An icon in a key, its box at (x, y) from the frame's inner edge.
+void Dashboard::addSettingsIcon(SettingsKey& k, Icon icon, int32_t x, int32_t y, int32_t w, int32_t h) {
+    k.icon = icon;
+    k.iconBox = makeBox(k.obj);
+    lv_obj_set_pos(k.iconBox, x, y);
+    lv_obj_set_size(k.iconBox, w, h);
+    lv_obj_add_event_cb(k.iconBox, onDrawSettingsIcon, LV_EVENT_DRAW_MAIN, &k);
+}
+
+void Dashboard::onDrawSettingsIcon(lv_event_t* e) {
+    const auto* k = static_cast<const SettingsKey*>(lv_event_get_user_data(e));
+    lv_area_t a;
+    lv_obj_get_coords(k->iconBox, &a);
+    drawIcon(lv_event_get_layer(e), k->icon, a, k->icon == Icon::Start ? kLineLabel : kWhite);
+}
+
+void Dashboard::styleModeKeys() {
+    for (int i = 0; i < kMaxModes; ++i) {
+        lv_obj_t* o = modeKeys_[i].obj;
+        const bool on = i == pickedMode_;
+        lv_obj_set_style_bg_color(o, rgb(on ? kModeOn : kKey), 0);
+        lv_obj_set_style_bg_color(o, rgb(on ? kModeOn : kKeyPressed), LV_STATE_PRESSED);
+        lv_obj_set_style_border_opa(o, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
+}
+
+// The picked mode's speed and incline, each centred between its minus and plus.
+void Dashboard::updateEditor() {
+    const WalkMode& m = modes_[pickedMode_];
+    auto put = [&](lv_obj_t* const* value, const std::string& digits, int row) {
+        setText(value[0], digits);
+        const int32_t dw = textWidth(digits.c_str(), &geo_44);
+        const int32_t uw = textWidth(lv_label_get_text(value[1]), &geo_16);
+        const int32_t left = kSetX + (kSetColW - (dw + kUnitGap + uw)) / 2;
+        const int32_t top = kEditTop + kEditPad + row * (kStepH + kEditRowGap);
+        const int32_t baseline = top + (kStepH + digitHeight(&geo_44)) / 2;
+        place(value[0], Align::Left, left, baseline, dw + 4);
+        place(value[1], Align::Left, left + dw + kUnitGap, baseline, uw + 4);
+    };
+    put(editSpeed_, oneDecimal(m.speedKmh), 0);
+    put(editIncline_, modeIncline(m.inclinePct), 1);
+}
+
+// A tap on a plus or minus: the picked mode's speed by 0.1 km/h, or its
+// incline by 1 % to a whole one, within the treadmill's ranges.
+void Dashboard::stepMode(int key) {
+    WalkMode m = modes_[pickedMode_];
+    if (key == kSpeedLess || key == kSpeedMore) {
+        const float v = std::round(m.speedKmh * 10.0f + (key == kSpeedMore ? 1.0f : -1.0f)) / 10.0f;
+        m.speedKmh = std::min(std::max(v, speedMin_), speedMax_);
+    } else {
+        const float v = std::round(m.inclinePct + (key == kInclineMore ? 1.0f : -1.0f));
+        m.inclinePct = std::min(std::max(v, inclineMin_), inclineMax_);
+    }
+    const WalkMode& was = modes_[pickedMode_];
+    if (std::fabs(m.speedKmh - was.speedKmh) < 0.01f && std::fabs(m.inclinePct - was.inclinePct) < 0.01f) return;
+    modes_[pickedMode_] = m;
+    showModes();
+    if (onModes_) onModes_(modes_);
+}
+
+void Dashboard::onModeKey(lv_event_t* e) {
+    if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_NONE) return;
+    const auto* k = static_cast<const SettingsKey*>(lv_event_get_user_data(e));
+    Dashboard* self = k->self;
+    if (self->pickedMode_ == k->index) return;
+    self->pickedMode_ = k->index;
+    self->styleModeKeys();
+    self->updateEditor();
+}
+
+void Dashboard::onStepKey(lv_event_t* e) {
+    if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_NONE) return;
+    const auto* k = static_cast<const SettingsKey*>(lv_event_get_user_data(e));
+    k->self->stepMode(k->index);
 }
 
 void Dashboard::setCelebrationChoice(celebrate::Choice c) {
@@ -2248,6 +2530,10 @@ void Dashboard::styleChoices() {
 
 void Dashboard::updateSettings(const Model& m) {
     setText(settingsClock_, m.clock);
+    speedMin_ = m.speedMinKmh;
+    speedMax_ = std::max(m.speedMaxKmh, m.speedMinKmh);
+    inclineMin_ = m.inclineMinPct;
+    inclineMax_ = std::max(m.inclineMaxPct, m.inclineMinPct);
     if (m.dayKey != settingsDayKey_) {
         settingsDayKey_ = m.dayKey;
         updateThemeLine();
@@ -2261,7 +2547,7 @@ void Dashboard::updateThemeLine() {
     if (choice_ != Choice::Alternate) {
         line = std::string("every day: ") + themeName(celebrate::themeOfDay(choice_, 0));
     } else if (settingsDayKey_ <= 0) {
-        line = "garden and game take turns by the date, once the clock is set";
+        line = "taking turns once the clock is set";
     } else {
         const int64_t day = celebrate::dayNumber(settingsDayKey_);
         line = std::string("today: ") + themeName(celebrate::themeOfDay(choice_, day)) +

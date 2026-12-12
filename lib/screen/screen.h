@@ -12,21 +12,28 @@
 // minutes too. Past the goal the ring holds the whole day, and each lap over
 // the goal is a thin white arc inside it, the next one further in.
 //
+// While no walk goes on, the chart's place holds four start keys, one per
+// walking mode: one tap starts the belt in that mode (asleep, the treadmill is
+// woken first), and the key stays lit until the belt moves. Each key, as
+// everywhere a mode shows, has its speed over its incline, both as big.
+//
 // A tap on speed or incline opens the treadmill's remote: a drawer over the
-// ring and the chart with the walking modes, speed and incline up and down,
+// ring and the chart with the four walking modes, speed and incline up and down,
 // start (pause while walking, resume while paused) and stop. Asleep, the
 // treadmill is woken first by a start or a mode. The top row and the day strip
 // stay in view. It closes by
 // another tap there, a swipe down, a mode, resume or stop, or by itself a few
-// seconds after the last tap. The dashboard itself sends nothing: a tap on it
-// only opens the drawer, and a swipe never presses a button.
+// seconds after the last tap. Apart from the start keys the dashboard sends
+// nothing: a tap on it only opens the drawer, and a swipe never presses a button.
 //
 // Sideways swipes go through three pages, left to the next, right back, round
 // and round. The second shows the two weeks before today: each day's walking
 // split by pulse zone, and totals over them. Today is on the ring. The third
-// holds the settings: the theme of the celebrations (the garden and the game
-// day by day, or always one of them) and two keys that play them now. The
-// dashboard comes back by itself when the belt starts moving.
+// holds the settings: on the left the four walking modes (a tap picks one,
+// plus and minus under them change its speed and incline), on the right the
+// theme of the celebrations (the garden and the game day by day, or always one
+// of them) and two keys that play them now. The dashboard comes back by itself
+// when the belt starts moving.
 //
 // Gray means "no live signal", per source: the treadmill's values and the
 // pulse go gray independently.
@@ -66,20 +73,22 @@ enum class NetProblem { None, NoWifi, UploadFailed };
 // "1 walk", "3 walks".
 std::string walkCount(int n);
 
-// A walking mode on the remote: one tap starts the belt in it, or switches to
-// it while walking.
+// A walking mode: one tap on its key starts the belt in it, or switches to it
+// while walking.
 struct WalkMode {
     float speedKmh = 0.0f;
     float inclinePct = 0.0f;
 };
-// The remote has room for this many modes.
-constexpr int kMaxModes = 2;
+// The modes, in the order of their keys: top left, top right, bottom left,
+// bottom right.
+constexpr int kMaxModes = 4;
+using Modes = std::array<WalkMode, kMaxModes>;
 
 // A tap on the remote, for the treadmill.
 struct RemoteTap {
     enum class Key { Mode, SpeedUp, SpeedDown, InclineUp, InclineDown, Start, Pause, Resume, Stop };
     Key key = Key::Mode;
-    int mode = 0;  // Key::Mode: which of Settings::modes
+    int mode = 0;  // Key::Mode: which of the modes
 };
 
 struct Model {
@@ -125,6 +134,10 @@ struct Model {
     // stays open, stop cancels it.
     bool waking = false;
     int wakingMode = -1;  // the mode waited for; -1: a plain start
+    // The treadmill's ranges, which a mode on the settings page keeps within
+    // (the controller's defaults until the treadmill told its own).
+    float speedMinKmh = 1.0f, speedMaxKmh = 20.0f;
+    float inclineMinPct = 0.0f, inclineMaxPct = 15.0f;
 
     // From the chest strap; "---" and gray while there is no fresh pulse
     bool pulseUp = false;
@@ -154,7 +167,7 @@ struct Settings {
     uint32_t levelWindowS = 300;  // the pulse corridor covers the walk's last minutes
     int stripStartHour = 6;
     int stripEndHour = 21;
-    std::vector<WalkMode> modes;  // the remote's, up to kMaxModes
+    Modes modes{};  // the walking modes to start with; setModes() replaces them
 };
 
 class Dashboard {
@@ -162,7 +175,7 @@ class Dashboard {
     enum class Page { Main, Stats, Settings };
     static constexpr int kPageCount = 3;
 
-    explicit Dashboard(const Settings& s) : s_(s) {}
+    explicit Dashboard(const Settings& s) : s_(s), modes_(s.modes) {}
 
     // Creates the screens on the default LVGL display. Call once after lv_init().
     void build();
@@ -190,6 +203,12 @@ class Dashboard {
     // changes nothing on screen, so nothing under the picture is redrawn.
     void setCovered(bool covered) { covered_ = covered; }
     bool remoteOpen() const { return remoteOpen_; }
+
+    // The walking modes, as kept on the board. The settings page changes them,
+    // and onModesChanged() is called after each change, e.g. to keep them.
+    void setModes(const Modes& modes);
+    const Modes& modes() const { return modes_; }
+    void onModesChanged(std::function<void(const Modes&)> cb) { onModes_ = std::move(cb); }
 
     // The celebrations' theme, as the settings page shows it.
     void setCelebrationChoice(celebrate::Choice c);
@@ -242,8 +261,18 @@ class Dashboard {
         float bpm = 0.0f;
         bool threshold = false;  // one of the two to watch, brighter; otherwise a zone border
     };
-    // A button of the remote drawer.
-    enum class Icon { None, Plus, Minus, Pause, Play, Stop };
+    // A mode's speed over its incline, both as big, the units small and gray:
+    // on a key of the remote, a start key and a mode on the settings page.
+    struct ModeFace {
+        lv_obj_t* speed = nullptr;
+        lv_obj_t* speedUnit = nullptr;
+        lv_obj_t* incline = nullptr;
+        lv_obj_t* inclineUnit = nullptr;
+        const lv_font_t* font = nullptr;
+        int32_t lineGap = 0;  // between the speed's digits and the incline's
+    };
+    // A button of the remote drawer, or a start key on the dashboard.
+    enum class Icon { None, Plus, Minus, Pause, Play, Stop, Start };
     struct RemoteButton {
         Dashboard* self = nullptr;
         RemoteTap tap;
@@ -251,10 +280,8 @@ class Dashboard {
         Icon icon = Icon::None;
         lv_obj_t* iconBox = nullptr;  // drawn in onDrawIcon()
         lv_obj_t* text = nullptr;     // "pause", "stop"
-        // A mode's speed, incline and "%"
-        lv_obj_t* speed = nullptr;
-        lv_obj_t* incline = nullptr;
-        lv_obj_t* percent = nullptr;
+        ModeFace face;                // a mode's
+        bool startKey = false;        // one of the start keys on the dashboard
         bool enabled = false;
         int look = -1;  // the colors last set, see styleButton()
         uint32_t ink = 0;
@@ -271,10 +298,19 @@ class Dashboard {
     void buildChart();
     void buildDay();
     void buildStats();
+    void buildStart();
     void buildRemote();
     void buildSettings();
-    void makeRemoteButton(int i, int32_t x, int32_t y, int32_t w, RemoteTap tap, Icon icon, const char* text);
+    void makeRemoteButton(RemoteButton& b, lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h,
+                          RemoteTap tap, Icon icon, const char* text);
     void layoutIconAndText(RemoteButton& b);
+    void makeModeFace(ModeFace& f, lv_obj_t* parent, const lv_font_t* font, int32_t lineGap);
+    static int32_t modeFaceWidth(const ModeFace& f);
+    static void placeModeFace(ModeFace& f, int32_t left, int32_t innerH);
+    static void setModeFace(ModeFace& f, const WalkMode& m);
+    static void colorModeFace(ModeFace& f, bool enabled);
+    void layoutModeKey(RemoteButton& b);
+    void showModes();
 
     void updateStatus(const Model& m);
     void updateRing(const Model& m);
@@ -298,24 +334,38 @@ class Dashboard {
     void updateWalkMinutes();
     void updateStats(const Model& m);
     void updateRemote(const Model& m);
+    void updateStart(const Model& m);
     void styleButton(RemoteButton& b, bool enabled, int look);
     void keepRemoteOpen();
     void layoutStats();
     void loadPage();
-    // A key on the settings page: a theme (`index` as celebrate::Choice) or a
-    // preview (0 the day's start, 1 the goal).
+    // A key on the settings page: a mode (`index` in the modes), a step of the
+    // mode picked (kSpeedLess, kSpeedMore, kInclineLess, kInclineMore), a theme
+    // (`index` as celebrate::Choice) or a preview (0 the day's start, 1 the goal).
     struct SettingsKey {
         Dashboard* self = nullptr;
         int index = 0;
         lv_obj_t* obj = nullptr;
+        Icon icon = Icon::None;
+        lv_obj_t* iconBox = nullptr;  // drawn in onDrawSettingsIcon()
+        ModeFace face;                // a mode's
     };
-    void makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y, int32_t w, const char* title,
-                         const char* detail, lv_event_cb_t onTap);
+    static constexpr int kSpeedLess = 0, kSpeedMore = 1, kInclineLess = 2, kInclineMore = 3;
+    void makeSettingsKey(SettingsKey& k, int index, int32_t x, int32_t y, int32_t w, int32_t h,
+                         lv_event_cb_t onTap);
+    void addSettingsIcon(SettingsKey& k, Icon icon, int32_t x, int32_t y, int32_t w, int32_t h);
     void updateSettings(const Model& m);
     void styleChoices();
+    void styleModeKeys();
+    void updateEditor();
+    void stepMode(int step);
     void updateThemeLine();
     static void onChoiceKey(lv_event_t* e);
     static void onPreviewKey(lv_event_t* e);
+    static void onModeKey(lv_event_t* e);
+    static void onStepKey(lv_event_t* e);
+    static void onDrawSettingsIcon(lv_event_t* e);
+    static void drawIcon(lv_layer_t* layer, Icon icon, const lv_area_t& a, uint32_t color);
 
     static void onRingTap(lv_event_t* e);
     static void onNumbersTap(lv_event_t* e);
@@ -443,6 +493,18 @@ class Dashboard {
     day::Today dayData_;
     bool dayTreadmillUp_ = false;
 
+    Modes modes_{};
+    std::function<void(const Modes&)> onModes_;
+
+    // The start keys, over the chart while no walk goes on
+    lv_obj_t* start_ = nullptr;
+    std::array<RemoteButton, kMaxModes> startKeys_{};
+    bool startShown_ = false;
+    // The start key tapped last, lit until the belt moves; a start may take a
+    // moment to show as on its way.
+    int startTapped_ = -1;
+    uint32_t startTapMs_ = 0;
+
     // The remote drawer
     lv_obj_t* remote_ = nullptr;
     lv_obj_t* speedMark_ = nullptr;  // under speed and incline while it is open
@@ -467,6 +529,13 @@ class Dashboard {
     lv_obj_t* themeLine_ = nullptr;  // what today and tomorrow get
     std::array<SettingsKey, 3> choiceKeys_{};
     std::array<SettingsKey, 2> previewKeys_{};
+    std::array<SettingsKey, kMaxModes> modeKeys_{};
+    std::array<SettingsKey, 4> stepKeys_{};
+    int pickedMode_ = 0;  // the mode the plus and minus change
+    // The picked mode's speed and "km/h", its incline and "%", each between its minus and plus
+    lv_obj_t* editSpeed_[2] = {};
+    lv_obj_t* editIncline_[2] = {};
+    float speedMin_ = 1.0f, speedMax_ = 20.0f, inclineMin_ = 0.0f, inclineMax_ = 15.0f;
     celebrate::Choice choice_ = celebrate::Choice::Alternate;
     int settingsDayKey_ = -1;  // the day the theme line was written for
     std::function<void(celebrate::Choice)> onChoice_;

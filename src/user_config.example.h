@@ -55,15 +55,17 @@ constexpr int kDayResetHour = 0;
 constexpr int kDayStripStartHour = 6;
 constexpr int kDayStripEndHour = 21;
 
-// Walking modes for the remote on the screen (a tap on speed or incline opens
-// it): one tap starts the belt in a mode, or switches to it while walking.
-// Speed in km/h, incline in %; the treadmill's own limits apply. The remote has
-// room for two.
+// The four walking modes to start with: on the main screen while the belt
+// stands (one tap starts it in a mode) and on the remote (a tap on speed or
+// incline opens it; a mode also switches to it while walking). The settings
+// page changes them on the board, and those stay; these are only the first
+// ones. Speed in km/h, incline in %; the treadmill's own limits apply. In the
+// order of the keys: top left, top right, bottom left, bottom right.
 struct WalkMode {
     float speedKmh;
     float inclinePct;
 };
-constexpr WalkMode kWalkModes[] = {{3.5f, 1.0f}, {4.5f, 8.0f}};
+constexpr WalkMode kWalkModes[] = {{3.5f, 1.0f}, {4.5f, 8.0f}, {3.0f, 0.0f}, {4.0f, 5.0f}};
 
 // The remote was tested on the Merach W50 only (it advertises as MRK-T25-...):
 // there it is on by itself. Another treadmill gets it only with this set to
@@ -86,7 +88,7 @@ static_assert(kPulseLevelMinutes > 0, "the pulse level needs at least a minute")
 static_assert(kStepsPerMinuteBase + kStepsPerMinutePerKmh * 3.0f > 0.0f,
               "the step formula must give steps at walking speed");
 static_assert(kDayResetHour >= 0 && kDayResetHour <= 23, "reset hour is 0..23");
-static_assert(sizeof(kWalkModes) / sizeof(kWalkModes[0]) <= 2, "the remote has room for two modes");
+static_assert(sizeof(kWalkModes) / sizeof(kWalkModes[0]) == 4, "four walking modes, one for each key");
 static_assert(kDayStripStartHour >= 0 && kDayStripStartHour < kDayStripEndHour &&
                   kDayStripEndHour <= 24,
               "day strip hours are 0..24, start before end");

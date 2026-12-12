@@ -130,10 +130,8 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 9; ++i) {
         screen::Model m = screen::demo::scene(0, dailyGoalSeconds(), settings.zones);
         m.canControl = m.canSetSpeed = m.canSetIncline = true;
-        if (!settings.modes.empty()) {
-            m.speedKmh = settings.modes.back().speedKmh;
-            m.inclinePct = settings.modes.back().inclinePct;
-        }
+        m.speedKmh = settings.modes[1].speedKmh;
+        m.inclinePct = settings.modes[1].inclinePct;
         if ((i >= 1 && i <= 3) || i == 8) m.speedKmh = m.inclinePct = 0.0f;
         m.paused = i == 1 || i == 2;
         m.canStart = i != 2;
@@ -148,6 +146,25 @@ int main(int argc, char** argv) {
         if (!writeBmp(dir + "/11_remote_" + remoteNames[i] + ".bmp")) return 1;
     }
     dash.setRemoteOpen(false);
+    // The start keys over the chart while no walk goes on: the treadmill awake,
+    // asleep (its radio remote known: a tap wakes it), waking for the second
+    // mode, and out of reach.
+    {
+        const char* startNames[] = {"ready", "asleep", "waking_mode", "no_treadmill"};
+        for (int i = 0; i < 4; ++i) {
+            screen::Model m = screen::demo::scene(0, dailyGoalSeconds(), settings.zones);
+            m.walking = false;
+            m.speedKmh = m.inclinePct = 0.0f;
+            m.treadmillUp = i == 0;
+            m.canControl = m.canSetSpeed = m.canSetIncline = i == 0;
+            m.canWake = i == 1 || i == 2;
+            m.waking = i == 2;
+            m.wakingMode = i == 2 ? 1 : -1;
+            dash.update(m);
+            lv_refr_now(disp);
+            if (!writeBmp(dir + "/14_start_" + startNames[i] + ".bmp")) return 1;
+        }
+    }
     // The settings page: taking turns on 2026-12-08 (a game day), then always
     // the garden, then taking turns without a clock.
     {
